@@ -383,6 +383,7 @@ type PushOptions struct {
 	SetUpstream    bool   `json:"setUpstream"`
 	ForceWithLease bool   `json:"forceWithLease"`
 	PushTags       bool   `json:"pushTags"`
+	SkipTags       bool   `json:"skipTags,omitempty"`
 }
 
 // LogQueryOptions 提交图谱查询筛选条件

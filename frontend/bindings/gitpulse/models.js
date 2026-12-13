@@ -1870,6 +1870,13 @@ export class PushOptions {
              */
             this["pushTags"] = false;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["skipTags"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }

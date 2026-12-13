@@ -357,6 +357,7 @@ export interface PushOptions {
   setUpstream: boolean;
   forceWithLease: boolean;
   pushTags: boolean;
+  skipTags?: boolean;
 }
 
 export interface LogQueryOptions {

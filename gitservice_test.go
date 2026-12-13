@@ -797,3 +797,149 @@ func TestConflictDetectionBlockParsingAndResolution(t *testing.T) {
 		t.Fatalf("Commit after resolving all conflicts failed: %v", err)
 	}
 }
+
+func TestPushSyncsAllTagsAcrossAllWorkflows(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+
+	svc := NewGitService()
+
+	assertRemoteHasTags := func(bareDir string, wantPresent []string, wantAbsent []string) {
+		t.Helper()
+		out, _ := exec.Command("git", "-C", bareDir, "show-ref", "--tags").CombinedOutput()
+		refs := string(out)
+		for _, tag := range wantPresent {
+			if !strings.Contains(refs, "refs/tags/"+tag) {
+				t.Fatalf("expected remote %s to contain refs/tags/%s, got:\n%s", bareDir, tag, refs)
+			}
+		}
+		for _, tag := range wantAbsent {
+			if strings.Contains(refs, "refs/tags/"+tag) {
+				t.Fatalf("expected remote %s NOT to contain refs/tags/%s, got:\n%s", bareDir, tag, refs)
+			}
+		}
+	}
+
+	// 1. 标准 Push：验证同时推送轻量标签与附注标签，且分支无新增提交仅新建标签时再次 Push 也能同步上传
+	bare1 := filepath.Join(t.TempDir(), "remote1.git")
+	if out, err := exec.Command("git", "init", "--bare", "--initial-branch=main", bare1).CombinedOutput(); err != nil {
+		t.Fatalf("init bare1 failed: %v %s", err, string(out))
+	}
+	local1 := filepath.Join(t.TempDir(), "local1")
+	if _, err := svc.InitRepository(InitOptions{
+		Path:          local1,
+		DefaultBranch: "main",
+		CreateReadme:  true,
+		InitialCommit: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = svc.SetGitConfig(local1, "local", "user.name", "Tester")
+	_ = svc.SetGitConfig(local1, "local", "user.email", "tester@gitpulse.local")
+	_ = svc.StageAll(local1)
+	if _, err := svc.Commit(local1, CommitOptions{Message: "feat: v1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AddRemote(local1, "origin", bare1); err != nil {
+		t.Fatal(err)
+	}
+	// 创建轻量标签 v1.0.0 与附注标签 v1.0.0-rc1
+	if _, err := svc.CreateTag(local1, "v1.0.0", "HEAD", "", false); err != nil {
+		t.Fatalf("create lightweight tag failed: %v", err)
+	}
+	if _, err := svc.CreateTag(local1, "v1.0.0-rc1", "HEAD", "Release candidate", false); err != nil {
+		t.Fatalf("create annotated tag failed: %v", err)
+	}
+	if _, err := svc.Push(local1, PushOptions{PushTags: true}); err != nil {
+		t.Fatalf("Push with tags failed: %v", err)
+	}
+	assertRemoteHasTags(bare1, []string{"v1.0.0", "v1.0.0-rc1"}, nil)
+
+	// 分支已处于最新状态（0 ahead），仅在本地新增标签 v1.0.1 后直接执行默认 Push
+	if _, err := svc.CreateTag(local1, "v1.0.1", "HEAD", "Hotfix tag on existing commit", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Push(local1, PushOptions{}); err != nil {
+		t.Fatalf("Push when branch already up-to-date with new tag failed: %v", err)
+	}
+	assertRemoteHasTags(bare1, []string{"v1.0.0", "v1.0.0-rc1", "v1.0.1"}, nil)
+
+	// 显式 SkipTags: true 时不推送新标签
+	if _, err := svc.CreateTag(local1, "v1.0.2-local-only", "HEAD", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Push(local1, PushOptions{PushTags: false, SkipTags: true}); err != nil {
+		t.Fatalf("Push with SkipTags failed: %v", err)
+	}
+	assertRemoteHasTags(bare1, []string{"v1.0.1"}, []string{"v1.0.2-local-only"})
+
+	// Commit(PushAfter: true)「提交并推送」应一并把此前未推送的标签同步到远端
+	_ = os.WriteFile(filepath.Join(local1, "next.txt"), []byte("next\n"), 0644)
+	_ = svc.StageAll(local1)
+	if _, err := svc.Commit(local1, CommitOptions{Message: "feat: commit and push", PushAfter: true}); err != nil {
+		t.Fatalf("Commit with PushAfter failed: %v", err)
+	}
+	assertRemoteHasTags(bare1, []string{"v1.0.2-local-only"}, nil)
+
+	// 2. 自定义非 origin 远程源（如 gitee）：验证 CreateTag(pushToRemote=true)、PushBranchTo、DeleteTag(deleteRemote=true)
+	bareGitee := filepath.Join(t.TempDir(), "gitee.git")
+	_ = exec.Command("git", "init", "--bare", "--initial-branch=main", bareGitee).Run()
+	localGitee := filepath.Join(t.TempDir(), "local-gitee")
+	_, _ = svc.InitRepository(InitOptions{Path: localGitee, DefaultBranch: "main", CreateReadme: true})
+	_ = svc.SetGitConfig(localGitee, "local", "user.name", "Tester")
+	_ = svc.SetGitConfig(localGitee, "local", "user.email", "tester@gitpulse.local")
+	_ = svc.StageAll(localGitee)
+	_, _ = svc.Commit(localGitee, CommitOptions{Message: "init gitee"})
+	_ = svc.AddRemote(localGitee, "gitee", bareGitee)
+	_, _ = svc.CreateTag(localGitee, "v2.0.0", "HEAD", "Gitee release", false)
+	if _, err := svc.PushBranchTo(localGitee, "main", "gitee", "main", true, false); err != nil {
+		t.Fatalf("PushBranchTo on gitee failed: %v", err)
+	}
+	assertRemoteHasTags(bareGitee, []string{"v2.0.0"}, nil)
+	if _, err := svc.CreateTag(localGitee, "v2.1.0", "HEAD", "", true); err != nil {
+		t.Fatalf("CreateTag(pushToRemote=true) on non-origin remote 'gitee' failed: %v", err)
+	}
+	assertRemoteHasTags(bareGitee, []string{"v2.0.0", "v2.1.0"}, nil)
+	if _, err := svc.DeleteTag(localGitee, "v2.1.0", true, "origin"); err != nil {
+		t.Fatalf("DeleteTag fallback to 'gitee' remote failed: %v", err)
+	}
+	assertRemoteHasTags(bareGitee, []string{"v2.0.0"}, []string{"v2.1.0"})
+
+	// 3. 分叉拦截原子保护 + Amend 强推 (--force-with-lease) 不因已有标签报 stale info
+	_ = os.WriteFile(filepath.Join(localGitee, "amend.txt"), []byte("v1\n"), 0644)
+	_ = svc.StageAll(localGitee)
+	_, _ = svc.Commit(localGitee, CommitOptions{Message: "before amend"})
+	_ = os.WriteFile(filepath.Join(localGitee, "amend.txt"), []byte("v2-amended\n"), 0644)
+	_ = svc.StageAll(localGitee)
+	_, _ = svc.Commit(localGitee, CommitOptions{Message: "after amend", Amend: true})
+	_, _ = svc.CreateTag(localGitee, "v2.2.0", "HEAD", "Post-amend tag", false)
+	if _, err := svc.Push(localGitee, PushOptions{ForceWithLease: true, PushTags: true}); err != nil {
+		t.Fatalf("ForceWithLease + PushTags failed: %v", err)
+	}
+	assertRemoteHasTags(bareGitee, []string{"v2.0.0", "v2.2.0"}, nil)
+
+	// 4. 关闭远端 receive.advertiseAtomic 模拟不支持 --atomic 的旧版 Git 服务器，验证自动降级推送分支与标签依然成功
+	_ = exec.Command("git", "-C", bareGitee, "config", "receive.advertiseAtomic", "false").Run()
+	_, _ = svc.CreateTag(localGitee, "v2.3.0-legacy-server", "HEAD", "No atomic server support", false)
+	if _, err := svc.Push(localGitee, PushOptions{PushTags: true}); err != nil {
+		t.Fatalf("Push fallback when server disables atomic failed: %v", err)
+	}
+	assertRemoteHasTags(bareGitee, []string{"v2.3.0-legacy-server"}, nil)
+	_ = exec.Command("git", "-C", bareGitee, "config", "receive.advertiseAtomic", "true").Run()
+
+	// 5. 同名标签冲突降级保护：本地重打已推送旧标签 v2.0.0 并新增 v2.4.0，新提交与新标签 v2.4.0 仍成功上传，且支持 +v2.0.0 强制更新
+	_ = os.WriteFile(filepath.Join(localGitee, "amend.txt"), []byte("v3\n"), 0644)
+	_ = svc.StageAll(localGitee)
+	_, _ = svc.Commit(localGitee, CommitOptions{Message: "commit for v2.4.0"})
+	_ = exec.Command("git", "-C", localGitee, "tag", "-f", "v2.0.0").Run()
+	_, _ = svc.CreateTag(localGitee, "v2.4.0", "HEAD", "", false)
+	_, conflictErr := svc.Push(localGitee, PushOptions{PushTags: true})
+	if conflictErr == nil || !strings.Contains(conflictErr.Error(), "已存在同名标签") {
+		t.Fatalf("expected friendly tag conflict error, got: %v", conflictErr)
+	}
+	assertRemoteHasTags(bareGitee, []string{"v2.4.0"}, nil)
+	if _, err := svc.PushTag(localGitee, "", "+v2.0.0"); err != nil {
+		t.Fatalf("force update single tag +v2.0.0 failed: %v", err)
+	}
+}

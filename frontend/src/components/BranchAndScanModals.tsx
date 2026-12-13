@@ -697,20 +697,23 @@ export const PushBranchModal: React.FC<{
   open: boolean;
   branch: BranchInfo | null;
   remotes: RemoteInfo[];
+  defaultPushTags?: boolean;
   onClose: () => void;
   onSubmit: (
     localBranch: string,
     remote: string,
     remoteBranch: string,
     setUpstream: boolean,
-    forceWithLease: boolean
+    forceWithLease: boolean,
+    pushTags: boolean
   ) => void;
-}> = ({ open, branch, remotes, onClose, onSubmit }) => {
+}> = ({ open, branch, remotes, defaultPushTags = true, onClose, onSubmit }) => {
   const { tr } = useI18n();
   const [remote, setRemote] = useState("origin");
   const [remoteBranch, setRemoteBranch] = useState("");
   const [setUpstream, setSetUpstream] = useState(true);
   const [forceWithLease, setForceWithLease] = useState(false);
+  const [includeTags, setIncludeTags] = useState(defaultPushTags);
 
   useEffect(() => {
     if (open && branch) {
@@ -722,8 +725,9 @@ export const PushBranchModal: React.FC<{
       setRemoteBranch(branch.name);
       setSetUpstream(!branch.upstream);
       setForceWithLease(false);
+      setIncludeTags(defaultPushTags);
     }
-  }, [open, branch, remotes]);
+  }, [open, branch, remotes, defaultPushTags]);
 
   if (!open || !branch) return null;
 
@@ -753,7 +757,8 @@ export const PushBranchModal: React.FC<{
               remote.trim(),
               remoteBranch.trim(),
               setUpstream,
-              forceWithLease
+              forceWithLease,
+              includeTags
             );
           }}
         >
@@ -795,7 +800,16 @@ export const PushBranchModal: React.FC<{
                 checked={setUpstream}
                 onChange={(e) => setSetUpstream(e.target.checked)}
               />
-              设为上游跟踪分支 (-u / --set-upstream)
+              {tr("设为上游跟踪分支 (-u / --set-upstream)", "Set upstream tracking (-u / --set-upstream)")}
+            </label>
+
+            <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={includeTags}
+                onChange={(e) => setIncludeTags(e.target.checked)}
+              />
+              {tr("同时推送所有本地标签 (--tags)", "Push all local tags (--tags)")}
             </label>
 
             <label
@@ -1512,6 +1526,7 @@ export const PushRejectedModal: React.FC<{
   open: boolean;
   repoPath: string;
   info: NonFastForwardPushInfo | null;
+  pushTags?: boolean;
   onClose: () => void;
   onRefreshAll: () => Promise<void>;
   onJumpToConflicts: () => void;
@@ -1520,6 +1535,7 @@ export const PushRejectedModal: React.FC<{
   open,
   repoPath,
   info,
+  pushTags = true,
   onClose,
   onRefreshAll,
   onJumpToConflicts,
@@ -1556,14 +1572,14 @@ export const PushRejectedModal: React.FC<{
     }
 
     try {
-      await gitApi.pushBranchTo(
-        repoPath,
-        info.localBranch,
-        info.remote,
-        info.remoteBranch,
-        true,
-        false
-      );
+      await gitApi.push(repoPath, {
+        remote: info.remote,
+        branch: `${info.localBranch}:${info.remoteBranch}`,
+        setUpstream: true,
+        forceWithLease: false,
+        pushTags,
+        skipTags: !pushTags,
+      });
       await onRefreshAll();
       onToast(
         "success",
@@ -1599,14 +1615,14 @@ export const PushRejectedModal: React.FC<{
     }
     setWorkingMode("force");
     try {
-      await gitApi.pushBranchTo(
-        repoPath,
-        info.localBranch,
-        info.remote,
-        info.remoteBranch,
-        true,
-        true
-      );
+      await gitApi.push(repoPath, {
+        remote: info.remote,
+        branch: `${info.localBranch}:${info.remoteBranch}`,
+        setUpstream: true,
+        forceWithLease: true,
+        pushTags,
+        skipTags: !pushTags,
+      });
       await onRefreshAll();
       onToast(
         "success",

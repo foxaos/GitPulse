@@ -11,13 +11,14 @@ import {
   UploadCloud,
   Check,
 } from "lucide-react";
-import type { StashInfo, TagInfo } from "../types/git";
+import type { RemoteInfo, StashInfo, TagInfo } from "../types/git";
 import { gitApi, extractErrorMessage } from "../services/api";
 
 interface StashTagViewProps {
   repoPath: string;
   stashes: StashInfo[];
   tags: TagInfo[];
+  remotes?: RemoteInfo[];
   busy: boolean;
   onRefreshAll: () => void;
   onToast: (type: "success" | "error" | "info", msg: string) => void;
@@ -27,6 +28,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
   repoPath,
   stashes,
   tags,
+  remotes = [],
   busy,
   onRefreshAll,
   onToast,
@@ -47,6 +49,21 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
   const [tagTarget, setTagTarget] = useState("HEAD");
   const [tagMessage, setTagMessage] = useState("");
   const [pushTagNow, setPushTagNow] = useState(false);
+  const defaultRemoteName =
+    remotes.find((r) => r.name === "origin")?.name || remotes[0]?.name || "";
+  const [selectedRemote, setSelectedRemote] = useState(defaultRemoteName);
+
+  useEffect(() => {
+    if (remotes.length === 0) {
+      setSelectedRemote("");
+      return;
+    }
+    if (!selectedRemote || !remotes.some((r) => r.name === selectedRemote)) {
+      setSelectedRemote(
+        remotes.find((r) => r.name === "origin")?.name || remotes[0].name
+      );
+    }
+  }, [remotes, selectedRemote]);
 
   useEffect(() => {
     if (!repoPath || !selectedStash) {
@@ -73,17 +90,30 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
 
   const handleCreateTag = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!tagName.trim()) {
-      onToast("error", "请输入标签名称（例如 v1.0.0）");
+    const cleanName = tagName.trim();
+    if (!cleanName) {
+      onToast("error", tr("请输入标签名称（例如 v1.0.0）", "Please enter a tag name (e.g. v1.0.0)"));
       return;
     }
     try {
-      await gitApi.createTag(repoPath, tagName, tagTarget, tagMessage, pushTagNow);
+      await gitApi.createTag(repoPath, cleanName, tagTarget, tagMessage, false);
+      if (pushTagNow) {
+        await gitApi.pushTag(repoPath, selectedRemote, cleanName);
+      }
       setTagName("");
       setTagMessage("");
-      onToast("success", `标签 ${tagName} 创建成功`);
+      onToast(
+        "success",
+        pushTagNow
+          ? tr(
+              `标签 ${cleanName} 已创建并推送至远程 ${selectedRemote || "仓库"}`,
+              `Created and pushed tag ${cleanName} to ${selectedRemote || "remote"}`
+            )
+          : tr(`标签 ${cleanName} 创建成功`, `Tag ${cleanName} created`)
+      );
       onRefreshAll();
     } catch (err) {
+      onRefreshAll();
       onToast("error", extractErrorMessage(err));
     }
   };
@@ -416,6 +446,21 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                 placeholder="选填版本发布说明..."
               />
             </div>
+            {remotes.length > 1 && (
+              <div className="form-field">
+                <label>{tr("目标远程源", "Target Remote")}</label>
+                <select
+                  value={selectedRemote}
+                  onChange={(e) => setSelectedRemote(e.target.value)}
+                >
+                  {remotes.map((r) => (
+                    <option key={r.name} value={r.name}>
+                      {r.name} ({r.pushUrl || r.fetchUrl})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <label
               style={{
                 display: "flex",
@@ -431,9 +476,17 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                 checked={pushTagNow}
                 onChange={(e) => setPushTagNow(e.target.checked)}
               />
-              {tr("创建后立即推送到远程 origin", "Push tag to origin immediately")}
+              {tr(
+                `创建后立即推送到远程 ${selectedRemote || "(默认远程源)"}`,
+                `Push tag to ${selectedRemote || "remote"} immediately`
+              )}
             </label>
-            <button type="submit" className="btn-primary" style={{ justifyContent: "center" }}>
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={busy}
+              style={{ justifyContent: "center" }}
+            >
               <Plus size={14} /> {tr("创建标签", "Create Tag")}
             </button>
 
@@ -441,17 +494,53 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
               <button
                 type="button"
                 className="btn"
+                disabled={busy}
                 style={{ justifyContent: "center", marginTop: 6 }}
                 onClick={async () => {
                   try {
-                    await gitApi.pushTag(repoPath, "origin", "--tags");
-                    onToast("success", "已将本地全部标签推送到远程仓库");
+                    await gitApi.pushTag(repoPath, selectedRemote, "--tags");
+                    onToast(
+                      "success",
+                      tr(
+                        `已将本地全部标签推送到远程 ${selectedRemote || "仓库"}`,
+                        `Pushed all local tags to ${selectedRemote || "remote"}`
+                      )
+                    );
                   } catch (err) {
-                    onToast("error", extractErrorMessage(err));
+                    const errMsg = extractErrorMessage(err);
+                    if (
+                      (errMsg.includes("已存在同名标签") ||
+                        errMsg.toLowerCase().includes("already exists") ||
+                        errMsg.toLowerCase().includes("clobber")) &&
+                      window.confirm(
+                        tr(
+                          `${errMsg}
+
+是否以本地标签为准强制覆盖更新远端所有同名标签 (git push --force --tags)？`,
+                          `${errMsg}
+
+Force overwrite existing remote tags with local tags (git push --force --tags)?`
+                        )
+                      )
+                    ) {
+                      try {
+                        await gitApi.pushTag(repoPath, selectedRemote, "+--tags");
+                        onToast(
+                          "success",
+                          tr("已强制同步并更新远程全部标签", "Force-pushed all tags to remote")
+                        );
+                        return;
+                      } catch (forceErr) {
+                        onToast("error", extractErrorMessage(forceErr));
+                        return;
+                      }
+                    }
+                    onToast("error", errMsg);
                   }
                 }}
               >
-                <UploadCloud size={14} /> {tr("一键推送所有标签到远程 (--tags)", "Push All Tags to Remote (--tags)")}
+                <UploadCloud size={14} />{" "}
+                {tr("一键推送所有标签到远程 (--tags)", "Push All Tags to Remote (--tags)")}
               </button>
             )}
           </form>
@@ -524,12 +613,43 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                       </button>
                       <button
                         className="btn btn-xs"
+                        disabled={busy}
                         onClick={async () => {
                           try {
-                            await gitApi.pushTag(repoPath, "origin", t.name);
-                            onToast("success", `已推送标签 ${t.name} 至远程`);
+                            await gitApi.pushTag(repoPath, selectedRemote, t.name);
+                            onToast(
+                              "success",
+                              tr(
+                                `已推送标签 ${t.name} 至远程 ${selectedRemote || "仓库"}`,
+                                `Pushed tag ${t.name} to ${selectedRemote || "remote"}`
+                              )
+                            );
                           } catch (err) {
-                            onToast("error", extractErrorMessage(err));
+                            const errMsg = extractErrorMessage(err);
+                            if (
+                              (errMsg.includes("已存在同名标签") ||
+                                errMsg.toLowerCase().includes("already exists") ||
+                                errMsg.toLowerCase().includes("clobber")) &&
+                              window.confirm(
+                                tr(
+                                  `远程仓库已存在同名标签 "${t.name}" 且指向不同提交。是否强制覆盖更新远端该标签？`,
+                                  `Tag "${t.name}" already exists on remote at a different commit. Force overwrite it?`
+                                )
+                              )
+                            ) {
+                              try {
+                                await gitApi.pushTag(repoPath, selectedRemote, `+${t.name}`);
+                                onToast(
+                                  "success",
+                                  tr(`已强制更新远程标签 ${t.name}`, `Force-updated remote tag ${t.name}`)
+                                );
+                                return;
+                              } catch (forceErr) {
+                                onToast("error", extractErrorMessage(forceErr));
+                                return;
+                              }
+                            }
+                            onToast("error", errMsg);
                           }
                         }}
                       >
@@ -537,12 +657,16 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                       </button>
                       <button
                         className="btn-danger btn-xs"
+                        disabled={busy}
                         onClick={async () => {
-                          const delRemote = window.confirm(
-                            `即将删除本地标签 "${t.name}"。\n是否同时尝试删除远程 origin 上的同名标签？（点击“确定”同时删远程，“取消”仅删本地）`
-                          );
+                          const remLabel = selectedRemote || "origin";
+                          const delRemote =
+                            remotes.length > 0 &&
+                            window.confirm(
+                              `即将删除本地标签 "${t.name}"。\n是否同时尝试删除远程 ${remLabel} 上的同名标签？（点击“确定”同时删远程，“取消”仅删本地）`
+                            );
                           try {
-                            await gitApi.deleteTag(repoPath, t.name, delRemote, "origin");
+                            await gitApi.deleteTag(repoPath, t.name, delRemote, selectedRemote);
                             onToast("info", `已删除标签 ${t.name}`);
                             onRefreshAll();
                           } catch (err) {

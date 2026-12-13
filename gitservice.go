@@ -138,8 +138,15 @@ func (s *GitService) resolveCommandAuth(repoPath string, args []string) *GitAuth
 	}
 
 	if urlArg == "" && repoPath != "" && remoteArg != "" && !strings.HasPrefix(remoteArg, "http") {
-		if uOut, err := s.runner.RunSilent(repoPath, "remote", "get-url", remoteArg); err == nil {
-			urlArg = strings.TrimSpace(uOut)
+		if subcmd == "push" {
+			if uOut, err := s.runner.RunSilent(repoPath, "remote", "get-url", "--push", remoteArg); err == nil {
+				urlArg = strings.TrimSpace(uOut)
+			}
+		}
+		if urlArg == "" {
+			if uOut, err := s.runner.RunSilent(repoPath, "remote", "get-url", remoteArg); err == nil {
+				urlArg = strings.TrimSpace(uOut)
+			}
 		}
 	}
 

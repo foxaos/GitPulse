@@ -739,7 +739,7 @@ export function PullTrackedBranch(repoPath, localBranch, rebase) {
 }
 
 /**
- * Push 推送当前或指定分支到远程仓库（自动匹配远程源、自动绑定首次上游跟踪并智能识别非快进冲突）
+ * Push 推送当前或指定分支到远程仓库（默认同步推送所有本地标签 --tags、自动匹配远程源、自动绑定首次上游跟踪并智能识别非快进冲突）
  * @param {string} repoPath
  * @param {$models.PushOptions} opts
  * @returns {$CancellablePromise<string>}
@@ -749,7 +749,7 @@ export function Push(repoPath, opts) {
 }
 
 /**
- * PushBranchTo 将指定本地分支推送到任意指定远程源的目标分支（对应分支右键菜单「推送到...」）
+ * PushBranchTo 将指定本地分支推送到任意指定远程源的目标分支（对应分支右键菜单「推送到...」，默认一并同步本地标签）
  * @param {string} repoPath
  * @param {string} localBranch
  * @param {string} remote

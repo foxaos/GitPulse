@@ -85,6 +85,10 @@ export const App: React.FC = () => {
   >("reflog");
   const [showBranchPanel, setShowBranchPanel] = useState(true);
   const [pullRebase, setPullRebase] = useState(false);
+  const [pushTags, setPushTags] = useState<boolean>(() => {
+    const saved = localStorage.getItem("gitpulse.pushTags");
+    return saved === null ? true : saved === "1";
+  });
   const [busy, setBusy] = useState(false);
 
   // 批量扫描仓库实时进度状态
@@ -151,6 +155,10 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("gitpulse-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem("gitpulse.pushTags", pushTags ? "1" : "0");
+  }, [pushTags]);
 
   const addToast = useCallback((type: "success" | "error" | "info", text: string) => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -670,7 +678,9 @@ export const App: React.FC = () => {
         },
         {
           id: "act:push",
-          title: "推送当前分支到远程 (git push)",
+          title: pushTags
+            ? "推送当前分支及所有标签到远程 (git push --tags)"
+            : "推送当前分支到远程 (git push)",
           category: "远程同步",
           run: () => {
             setShowPalette(false);
@@ -681,10 +691,27 @@ export const App: React.FC = () => {
                   branch: "",
                   setUpstream: false,
                   forceWithLease: false,
-                  pushTags: false,
+                  pushTags,
+                  skipTags: !pushTags,
                 });
               },
-              "已成功推送到远程仓库"
+              pushTags && tags.length > 0
+                ? "已成功推送分支及本地标签到远程仓库"
+                : "已成功推送到远程仓库"
+            );
+          },
+        },
+        {
+          id: "act:push-tags",
+          title: "推送所有本地标签到远程 (git push --tags)",
+          category: "远程同步",
+          run: () => {
+            setShowPalette(false);
+            runRepoTask(
+              async () => {
+                await gitApi.pushTag(activeRepo.path, "", "--tags");
+              },
+              "已将所有本地标签推送到远程仓库"
             );
           },
         },
@@ -707,7 +734,8 @@ export const App: React.FC = () => {
                   branch: "",
                   setUpstream: false,
                   forceWithLease: true,
-                  pushTags: false,
+                  pushTags,
+                  skipTags: !pushTags,
                 });
               },
               "安全强推完成"
@@ -762,7 +790,7 @@ export const App: React.FC = () => {
     }
 
     return list;
-  }, [activeRepo, pullRebase, status?.currentBranch, lang]);
+  }, [activeRepo, pullRebase, pushTags, tags.length, status?.currentBranch, lang]);
 
   return (
     <div className="app-shell" data-file-drop-target>
@@ -887,12 +915,51 @@ export const App: React.FC = () => {
                       branch: "",
                       setUpstream: false,
                       forceWithLease: false,
-                      pushTags: false,
+                      pushTags,
+                      skipTags: !pushTags,
                     });
                 },
-                "推送成功！"
+                pushTags && tags.length > 0
+                  ? tr("推送成功（已同步所有本地标签）！", "Pushed branch and tags successfully!")
+                  : tr("推送成功！", "Pushed successfully!")
               )
             }
+            pushTags={pushTags}
+            tagsCount={tags.length}
+            onTogglePushTags={() => setPushTags((v) => !v)}
+            onPushAllTags={() =>
+              runRepoTask(
+                async () => {
+                  if (activeRepo) await gitApi.pushTag(activeRepo.path, "", "--tags");
+                },
+                tr("已将所有本地标签推送到远程仓库！", "Pushed all local tags to remote!")
+              )
+            }
+            onForcePush={() => {
+              if (!activeRepo) return;
+              if (
+                !window.confirm(
+                  tr(
+                    "确定执行带租约保护的强制推送 (--force-with-lease) 吗？通常用于本地变基或 Amend 修订后更新个人远程分支。",
+                    "Execute safe force push (--force-with-lease)? Typically used after rebasing or amending commits."
+                  )
+                )
+              )
+                return;
+              runRepoTask(
+                async () => {
+                  await gitApi.push(activeRepo.path, {
+                    remote: "",
+                    branch: "",
+                    setUpstream: false,
+                    forceWithLease: true,
+                    pushTags,
+                    skipTags: !pushTags,
+                  });
+                },
+                tr("安全强推完成！", "Force-pushed with lease successfully!")
+              );
+            }}
             onOpenRemoteConfig={() => setShowRemoteConfigModal(true)}
             onOpenStashModal={() => {
               setActiveTab("stash-tags");
@@ -1158,14 +1225,14 @@ export const App: React.FC = () => {
                     const rBr = slash > 0 ? b.upstream.slice(slash + 1) : b.name;
                     runRepoTask(
                       async () => {
-                        await gitApi.pushBranchTo(
-                          activeRepo.path,
-                          b.name,
-                          rem,
-                          rBr,
-                          false,
-                          false
-                        );
+                        await gitApi.push(activeRepo.path, {
+                          remote: rem,
+                          branch: `${b.name}:${rBr}`,
+                          setUpstream: false,
+                          forceWithLease: false,
+                          pushTags,
+                          skipTags: !pushTags,
+                        });
                       },
                       `已推送到 ${b.upstream}`
                     );
@@ -1173,14 +1240,14 @@ export const App: React.FC = () => {
                   onPushBranchToRemote={(localBranch, rem, rBr, setUp) =>
                     runRepoTask(
                       async () => {
-                        await gitApi.pushBranchTo(
-                          activeRepo.path,
-                          localBranch,
-                          rem,
-                          rBr,
-                          setUp,
-                          false
-                        );
+                        await gitApi.push(activeRepo.path, {
+                          remote: rem,
+                          branch: `${localBranch}:${rBr}`,
+                          setUpstream: setUp,
+                          forceWithLease: false,
+                          pushTags,
+                          skipTags: !pushTags,
+                        });
                       },
                       `已推送到 ${rem}/${rBr}`
                     )
@@ -1218,6 +1285,14 @@ export const App: React.FC = () => {
                     runRepoTask(
                       () => gitApi.checkoutRef(activeRepo.path, tagName),
                       `已检出标签 ${tagName}`
+                    )
+                  }
+                  onPushTag={(tagName) =>
+                    runRepoTask(
+                      async () => {
+                        await gitApi.pushTag(activeRepo.path, "", tagName);
+                      },
+                      tr(`已推送标签 ${tagName} 至远程`, `Pushed tag ${tagName} to remote`)
                     )
                   }
                   onJumpToHistoryRef={(ref) => {
@@ -1497,6 +1572,7 @@ export const App: React.FC = () => {
                   repoPath={activeRepo.path}
                   stashes={stashes}
                   tags={tags}
+                  remotes={remotes}
                   busy={busy}
                   onRefreshAll={refreshActiveRepo}
                   onToast={addToast}
@@ -1587,6 +1663,7 @@ export const App: React.FC = () => {
           open={Boolean(pushRejectedInfo)}
           repoPath={activeRepo.path}
           info={pushRejectedInfo}
+          pushTags={pushTags}
           onClose={() => setPushRejectedInfo(null)}
           onRefreshAll={refreshActiveRepo}
           onJumpToConflicts={() => setActiveTab("changes")}
@@ -1626,20 +1703,21 @@ export const App: React.FC = () => {
         open={Boolean(customPushBranch)}
         branch={customPushBranch}
         remotes={remotes}
+        defaultPushTags={pushTags}
         onClose={() => setCustomPushBranch(null)}
-        onSubmit={(localBr, rem, remBr, setUp, forceLease) => {
+        onSubmit={(localBr, rem, remBr, setUp, forceLease, includeTags) => {
           setCustomPushBranch(null);
           if (!activeRepo) return;
           runRepoTask(
             async () => {
-              await gitApi.pushBranchTo(
-                activeRepo.path,
-                localBr,
-                rem,
-                remBr,
-                setUp,
-                forceLease
-              );
+              await gitApi.push(activeRepo.path, {
+                remote: rem,
+                branch: `${localBr}:${remBr}`,
+                setUpstream: setUp,
+                forceWithLease: forceLease,
+                pushTags: includeTags,
+                skipTags: !includeTags,
+              });
             },
             `已推送 ${localBr} 到 ${rem}/${remBr}`
           );
@@ -1702,14 +1780,14 @@ export const App: React.FC = () => {
             setPrSourceBranch(null);
             runRepoTask(
               async () => {
-                await gitApi.pushBranchTo(
-                  activeRepo.path,
-                  srcBranch,
-                  remName,
-                  srcBranch,
-                  true,
-                  false
-                );
+                await gitApi.push(activeRepo.path, {
+                  remote: remName,
+                  branch: `${srcBranch}:${srcBranch}`,
+                  setUpstream: true,
+                  forceWithLease: false,
+                  pushTags,
+                  skipTags: !pushTags,
+                });
                 await gitApi.openURLInBrowser(createUrl);
               },
               `已推送分支 ${srcBranch} 并打开创建拉取请求页面`

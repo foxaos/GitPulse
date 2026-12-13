@@ -183,7 +183,7 @@ func (s *GitService) CreateTag(repoPath string, tagName string, targetRef string
 		return out, err
 	}
 	if pushToRemote {
-		pOut, pErr := s.PushTag(repoPath, "origin", name)
+		pOut, pErr := s.PushTag(repoPath, "", name)
 		if pErr != nil {
 			return out + "\n[本地标签已创建，推送远程失败]: " + pErr.Error(), pErr
 		}
@@ -197,17 +197,20 @@ func (s *GitService) DeleteTag(repoPath string, tagName string, deleteRemote boo
 		return "", err
 	}
 	name := strings.TrimSpace(tagName)
+	if name == "" {
+		return "", errors.New("标签名不能为空")
+	}
 	out, err := s.runner.Run(repoPath, "tag", "-d", name)
 	if err != nil {
 		return out, err
 	}
 	if deleteRemote {
-		rem := strings.TrimSpace(remote)
-		if rem == "" {
-			rem = "origin"
+		rem, rErr := s.resolvePreferredRemote(repoPath, remote)
+		if rErr != nil {
+			return out, rErr
 		}
-		rOut, rErr := s.runner.RunNetwork(repoPath, "push", rem, ":refs/tags/"+name)
-		return out + "\n" + rOut, rErr
+		pOut, pErr := s.runner.RunNetwork(repoPath, "push", rem, ":refs/tags/"+name)
+		return out + "\n" + pOut, formatFriendlyGitSyncError("push", pErr)
 	}
 	return out, nil
 }
@@ -216,14 +219,35 @@ func (s *GitService) PushTag(repoPath string, remote string, tagName string) (st
 	if err := validateRepoPath(repoPath); err != nil {
 		return "", err
 	}
-	rem := strings.TrimSpace(remote)
-	if rem == "" {
-		rem = "origin"
+	rem, rErr := s.resolvePreferredRemote(repoPath, remote)
+	if rErr != nil {
+		return "", rErr
 	}
-	if tagName == "--tags" || strings.TrimSpace(tagName) == "" {
-		return s.runner.RunNetwork(repoPath, "push", rem, "--tags")
+	t := strings.TrimSpace(tagName)
+	if t == "--tags" || t == "" {
+		if !s.hasLocalTags(repoPath) {
+			return "当前仓库暂无本地标签可推送", nil
+		}
+		out, err := s.runner.RunNetwork(repoPath, "push", rem, "--tags")
+		return out, formatFriendlyGitSyncError("push", err)
 	}
-	return s.runner.RunNetwork(repoPath, "push", rem, "refs/tags/"+strings.TrimSpace(tagName))
+	if t == "+--tags" || t == "--force-tags" {
+		if !s.hasLocalTags(repoPath) {
+			return "当前仓库暂无本地标签可推送", nil
+		}
+		out, err := s.runner.RunNetwork(repoPath, "push", "--force", rem, "--tags")
+		return out, formatFriendlyGitSyncError("push", err)
+	}
+	if strings.HasPrefix(t, "+") {
+		cleanName := strings.TrimSpace(strings.TrimPrefix(t, "+"))
+		if cleanName == "" {
+			return "", errors.New("标签名不能为空")
+		}
+		out, err := s.runner.RunNetwork(repoPath, "push", rem, "+refs/tags/"+cleanName)
+		return out, formatFriendlyGitSyncError("push", err)
+	}
+	out, err := s.runner.RunNetwork(repoPath, "push", rem, "refs/tags/"+t)
+	return out, formatFriendlyGitSyncError("push", err)
 }
 
 // ==================== 远程仓库源管理与账号密码配置 (git remote) ====================

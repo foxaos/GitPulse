@@ -1241,7 +1241,10 @@ func (s *GitService) Commit(repoPath string, opts CommitOptions) (string, error)
 	}
 
 	if opts.PushAfter {
-		pushOut, pushErr := s.Push(repoPath, PushOptions{SetUpstream: true})
+		pushOut, pushErr := s.Push(repoPath, PushOptions{
+			SetUpstream: true,
+			PushTags:    true,
+		})
 		if pushErr != nil {
 			return out + "\n[提交已完成，但自动推送失败]: " + pushErr.Error(), pushErr
 		}
@@ -1330,6 +1333,52 @@ func (s *GitService) pickDefaultRemote(repoPath string) (string, error) {
 	return remotes[0].Name, nil
 }
 
+func (s *GitService) hasLocalTags(repoPath string) bool {
+	out, err := s.runner.RunSilent(repoPath, "for-each-ref", "--count=1", "--format=%(refname:short)", "refs/tags")
+	return err == nil && strings.TrimSpace(out) != ""
+}
+
+func (s *GitService) resolvePreferredRemote(repoPath string, preferred string) (string, error) {
+	rem := strings.TrimSpace(preferred)
+	if strings.HasPrefix(rem, "http://") || strings.HasPrefix(rem, "https://") ||
+		strings.HasPrefix(rem, "ssh://") || strings.HasPrefix(rem, "git@") {
+		return rem, nil
+	}
+	remotes, err := s.ListRemotes(repoPath)
+	if err != nil || len(remotes) == 0 {
+		return "", errors.New("当前仓库尚未配置任何远程源，请先点击顶部工具栏「远程源」添加远程仓库地址")
+	}
+	if rem != "" {
+		for _, r := range remotes {
+			if r.Name == rem {
+				return rem, nil
+			}
+		}
+		// 若前端默认回退传入了 "origin"，但仓库仅配置了其他自定义远程源（如 gitee / github），自动平滑适配
+		if rem != "origin" {
+			return "", fmt.Errorf("未找到名为 %q 的远程源，请检查远程源配置", rem)
+		}
+	}
+	if brOut, bErr := s.runner.RunSilent(repoPath, "symbolic-ref", "--short", "HEAD"); bErr == nil {
+		if curBr := strings.TrimSpace(brOut); curBr != "" {
+			trackedRem, _ := s.resolveBranchTracking(repoPath, curBr)
+			if trackedRem != "" {
+				for _, r := range remotes {
+					if r.Name == trackedRem {
+						return trackedRem, nil
+					}
+				}
+			}
+		}
+	}
+	for _, r := range remotes {
+		if r.Name == "origin" {
+			return "origin", nil
+		}
+	}
+	return remotes[0].Name, nil
+}
+
 func (s *GitService) remoteRefExists(repoPath string, remote string, branch string) bool {
 	if remote == "" || branch == "" {
 		return false
@@ -1396,6 +1445,8 @@ func formatFriendlyGitSyncError(op string, err error) error {
 		return fmt.Errorf("本地存在与远程冲突的未跟踪或未提交文件，请先暂存/提交或储藏本地改动后再试：\n%s", raw)
 	case op == "pull" && strings.Contains(lower, "no tracking information"):
 		return fmt.Errorf("当前分支尚未关联远程跟踪分支，且未能匹配对应远程分支：\n%s", raw)
+	case op == "push" && (strings.Contains(lower, "tag already exists in the remote") || strings.Contains(lower, "would clobber existing tag") || strings.Contains(lower, "(already exists)")):
+		return fmt.Errorf("远程仓库已存在同名标签且指向不同提交（分支及其他新增标签不受影响）；为防止误覆盖远端已发布标签，Git 默认拒绝覆盖同名旧标签。如需替换远端同名标签，请前往「储藏箱与标签发布」先删除或强制覆盖该标签：\n%s", raw)
 	default:
 		return err
 	}
@@ -1568,6 +1619,13 @@ func (s *GitService) PullTrackedBranch(repoPath string, localBranch string, reba
 	return out, formatFriendlyGitSyncError("pull", err)
 }
 
+func isTagAlreadyExistsPushError(msg string) bool {
+	lower := strings.ToLower(msg)
+	return strings.Contains(lower, "tag already exists in the remote") ||
+		strings.Contains(lower, "would clobber existing tag") ||
+		strings.Contains(lower, "(already exists)")
+}
+
 func (s *GitService) execSmartPush(
 	repoPath string,
 	localBranch string,
@@ -1577,17 +1635,30 @@ func (s *GitService) execSmartPush(
 	forceWithLease bool,
 	pushTags bool,
 ) (string, error) {
+	includeTags := pushTags && s.hasLocalTags(repoPath)
+
+	forceOpt := ""
 	if forceWithLease {
-		// 先同步最新远程引用，防止首次未 fetch 时 --force-with-lease 报 stale info 拒绝推送
+		// 先同步最新远程分支引用，并将租约精确限定在目标分支 refs/heads/<remoteBranch> 上：
+		// 既避免未曾 fetch 时报 stale info，也防止裸 --force-with-lease 误作用于 --tags 导致已有远程标签报 stale info
 		_, _ = s.runner.RunNetwork(repoPath, "fetch", "--prune", remote)
+		if oidOut, oErr := s.runner.RunSilent(repoPath, "rev-parse", "refs/remotes/"+remote+"/"+remoteBranch); oErr == nil {
+			expectedOID := strings.TrimSpace(oidOut)
+			forceOpt = "--force-with-lease=refs/heads/" + remoteBranch + ":" + expectedOID
+		} else {
+			forceOpt = "--force-with-lease=refs/heads/" + remoteBranch + ":"
+		}
 	}
 
-	buildPushArgs := func(forceFlag string) []string {
+	buildPushArgs := func(forceFlag string, atomic bool) []string {
 		a := []string{"push"}
+		if atomic {
+			a = append(a, "--atomic")
+		}
 		if forceFlag != "" {
 			a = append(a, forceFlag)
 		}
-		if pushTags {
+		if includeTags {
 			a = append(a, "--tags")
 		}
 		if setUpstream {
@@ -1597,19 +1668,25 @@ func (s *GitService) execSmartPush(
 		return a
 	}
 
-	forceOpt := ""
-	if forceWithLease {
-		forceOpt = "--force-with-lease"
+	// 当携带标签一并推送时优先启用 --atomic：若分支因 non-fast-forward 被拒，可防止未合并提交上的标签提前泄漏到远端
+	useAtomic := includeTags
+	out, err := s.runner.RunNetwork(repoPath, buildPushArgs(forceOpt, useAtomic)...)
+	if err != nil && useAtomic {
+		lowerErr := strings.ToLower(err.Error())
+		atomicUnsupported := strings.Contains(lowerErr, "support --atomic") ||
+			strings.Contains(lowerErr, "support atomic") ||
+			strings.Contains(lowerErr, "atomic push") && strings.Contains(lowerErr, "not support")
+		// 若远端不支持 --atomic，或分支本身正常而仅因某个历史同名标签在远端已存在导致原子事务整体中止，则回退非原子推送确保分支与其余新标签正常上传
+		if atomicUnsupported || (!isNonFastForwardPushError(err.Error()) && isTagAlreadyExistsPushError(err.Error())) {
+			out, err = s.runner.RunNetwork(repoPath, buildPushArgs(forceOpt, false)...)
+		}
 	}
 
-	out, err := s.runner.RunNetwork(repoPath, buildPushArgs(forceOpt)...)
 	if err != nil && forceWithLease && strings.Contains(strings.ToLower(err.Error()), "stale info") {
-		// 若刚 fetch 后仍因孤立引用报 stale info，精确读取刚同步的远端 OID 执行受控预期强推
+		_, _ = s.runner.RunNetwork(repoPath, "fetch", "--prune", remote)
 		if oidOut, oErr := s.runner.RunSilent(repoPath, "rev-parse", "refs/remotes/"+remote+"/"+remoteBranch); oErr == nil {
 			expectedOID := strings.TrimSpace(oidOut)
-			if expectedOID != "" {
-				out, err = s.runner.RunNetwork(repoPath, buildPushArgs("--force-with-lease="+remoteBranch+":"+expectedOID)...)
-			}
+			out, err = s.runner.RunNetwork(repoPath, buildPushArgs("--force-with-lease=refs/heads/"+remoteBranch+":"+expectedOID, false)...)
 		}
 	}
 
@@ -1632,7 +1709,7 @@ func (s *GitService) execSmartPush(
 	return out, formatFriendlyGitSyncError("push", err)
 }
 
-// Push 推送当前或指定分支到远程仓库（自动匹配远程源、自动绑定首次上游跟踪并智能识别非快进冲突）
+// Push 推送当前或指定分支到远程仓库（默认同步推送所有本地标签 --tags、自动匹配远程源、自动绑定首次上游跟踪并智能识别非快进冲突）
 func (s *GitService) Push(repoPath string, opts PushOptions) (string, error) {
 	if err := validateRepoPath(repoPath); err != nil {
 		return "", err
@@ -1642,7 +1719,13 @@ func (s *GitService) Push(repoPath string, opts PushOptions) (string, error) {
 	}
 
 	status, _ := s.GetRepoStatus(repoPath)
-	localBranch := strings.TrimSpace(opts.Branch)
+	rawBranchSpec := strings.TrimSpace(opts.Branch)
+	localBranch := rawBranchSpec
+	explicitRemoteBranch := ""
+	if colon := strings.Index(rawBranchSpec, ":"); colon >= 0 {
+		localBranch = strings.TrimSpace(rawBranchSpec[:colon])
+		explicitRemoteBranch = strings.TrimSpace(rawBranchSpec[colon+1:])
+	}
 	if localBranch == "" && status != nil && !status.Detached {
 		localBranch = strings.TrimSpace(status.CurrentBranch)
 	}
@@ -1664,15 +1747,18 @@ func (s *GitService) Push(repoPath string, opts PushOptions) (string, error) {
 	}
 
 	remoteBranch := localBranch
-	if strings.TrimSpace(opts.Branch) == "" && trackedBr != "" && (strings.TrimSpace(opts.Remote) == "" || remote == trackedRem) {
+	if explicitRemoteBranch != "" {
+		remoteBranch = explicitRemoteBranch
+	} else if rawBranchSpec == "" && trackedBr != "" && (strings.TrimSpace(opts.Remote) == "" || remote == trackedRem) {
 		remoteBranch = trackedBr
 	}
 
 	needSetUpstream := opts.SetUpstream || trackedRem == ""
-	return s.execSmartPush(repoPath, localBranch, remote, remoteBranch, needSetUpstream, opts.ForceWithLease, opts.PushTags)
+	effectivePushTags := opts.PushTags || !opts.SkipTags
+	return s.execSmartPush(repoPath, localBranch, remote, remoteBranch, needSetUpstream, opts.ForceWithLease, effectivePushTags)
 }
 
-// PushBranchTo 将指定本地分支推送到任意指定远程源的目标分支（对应分支右键菜单「推送到...」）
+// PushBranchTo 将指定本地分支推送到任意指定远程源的目标分支（对应分支右键菜单「推送到...」，默认一并同步本地标签）
 func (s *GitService) PushBranchTo(
 	repoPath string,
 	localBranch string,
@@ -1714,7 +1800,7 @@ func (s *GitService) PushBranchTo(
 	}
 
 	needSetUpstream := setUpstream || trackedRem == ""
-	return s.execSmartPush(repoPath, src, rem, dst, needSetUpstream, forceWithLease, false)
+	return s.execSmartPush(repoPath, src, rem, dst, needSetUpstream, forceWithLease, true)
 }
 
 // ListBranches 列出所有本地分支与远程分支（包含上游跟踪水位、最后提交摘要及各工作树未提交项数量角标）

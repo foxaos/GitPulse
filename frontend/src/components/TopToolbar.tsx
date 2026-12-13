@@ -52,6 +52,11 @@ interface TopToolbarProps {
   onStageTracked: () => void;
   onUnstageAll: () => void;
   onPush: () => void;
+  pushTags: boolean;
+  tagsCount: number;
+  onTogglePushTags: () => void;
+  onPushAllTags: () => void;
+  onForcePush: () => void;
   onOpenRemoteConfig: () => void;
   onOpenStashModal: () => void;
   onRefresh: () => void;
@@ -84,6 +89,11 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onStageTracked,
   onUnstageAll,
   onPush,
+  pushTags,
+  tagsCount,
+  onTogglePushTags,
+  onPushAllTags,
+  onForcePush,
   onOpenRemoteConfig,
   onOpenStashModal,
   onRefresh,
@@ -93,17 +103,22 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const { lang, toggleLang, tr } = useI18n();
   const [stageMenuOpen, setStageMenuOpen] = useState(false);
   const stageMenuRef = useRef<HTMLDivElement | null>(null);
+  const [pushMenuOpen, setPushMenuOpen] = useState(false);
+  const pushMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!stageMenuOpen) return;
+    if (!stageMenuOpen && !pushMenuOpen) return;
     const onDocClick = (e: MouseEvent) => {
       if (stageMenuRef.current && !stageMenuRef.current.contains(e.target as Node)) {
         setStageMenuOpen(false);
       }
+      if (pushMenuRef.current && !pushMenuRef.current.contains(e.target as Node)) {
+        setPushMenuOpen(false);
+      }
     };
     window.addEventListener("mousedown", onDocClick);
     return () => window.removeEventListener("mousedown", onDocClick);
-  }, [stageMenuOpen]);
+  }, [stageMenuOpen, pushMenuOpen]);
 
   const localBranches = branches.filter((b) => !b.isRemote);
   const stagedCount = status ? status.staged.length : 0;
@@ -452,26 +467,134 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               )}
             </div>
 
-            <button
-              className="btn-primary"
-              onClick={onPush}
-              disabled={busy}
-              title={tr(
-                "推送当前分支到远程仓库（新分支将自动绑定上游 -u）",
-                "Push current branch to remote (auto-sets upstream -u for new branches)"
-              )}
-            >
-              <ArrowUpFromLine size={13} />
-              {tr("推送 Push", "Push")}
-              {status.ahead > 0 && (
-                <span
-                  className="badge"
-                  style={{ background: "rgba(255,255,255,0.22)", color: "#fff" }}
+            <div ref={pushMenuRef} className="toolbar-split-group">
+              <button
+                className="btn-primary"
+                onClick={onPush}
+                disabled={busy}
+                title={
+                  pushTags
+                    ? tr(
+                        "推送当前分支并同步所有本地标签到远程仓库 (git push --tags，新分支自动绑定上游 -u)",
+                        "Push current branch and all local tags to remote (git push --tags, auto-sets upstream -u)"
+                      )
+                    : tr(
+                        "仅推送当前分支到远程仓库（未勾选同步标签）",
+                        "Push current branch only (tag sync disabled)"
+                      )
+                }
+              >
+                <ArrowUpFromLine size={13} />
+                {tr("推送 Push", "Push")}
+                {status.ahead > 0 && (
+                  <span
+                    className="badge"
+                    style={{ background: "rgba(255,255,255,0.22)", color: "#fff" }}
+                  >
+                    ↑{status.ahead}
+                  </span>
+                )}
+                {pushTags && tagsCount > 0 && (
+                  <span
+                    className="badge"
+                    style={{ background: "rgba(255,255,255,0.18)", color: "#fff" }}
+                    title={tr(
+                      `将一并同步本地 ${tagsCount} 个标签 (--tags)`,
+                      `Will sync ${tagsCount} local tag(s) (--tags)`
+                    )}
+                  >
+                    <Tags size={10} /> {tagsCount}
+                  </span>
+                )}
+              </button>
+              <button
+                className="btn-primary"
+                style={{
+                  borderLeft: "1px solid rgba(255, 255, 255, 0.26)",
+                  padding: "0 8px",
+                }}
+                disabled={busy}
+                onClick={() => setPushMenuOpen((o) => !o)}
+                title={tr("推送选项与标签同步设置", "Push & tag sync options")}
+              >
+                <ChevronDown size={13} />
+              </button>
+
+              {pushMenuOpen && (
+                <div
+                  className="context-menu"
+                  style={{
+                    position: "absolute",
+                    top: "calc(100% + 5px)",
+                    left: 0,
+                    minWidth: 285,
+                  }}
                 >
-                  ↑{status.ahead}
-                </span>
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setPushMenuOpen(false);
+                      onPush();
+                    }}
+                  >
+                    <span>
+                      {pushTags
+                        ? tr("推送当前分支及所有标签 (--tags)", "Push Branch & All Tags (--tags)")
+                        : tr("仅推送当前分支 (git push)", "Push Current Branch Only")}
+                    </span>
+                    {status.ahead > 0 && (
+                      <span className="badge badge-accent">↑{status.ahead}</span>
+                    )}
+                  </button>
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      onTogglePushTags();
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      {pushTags ? (
+                        <Check size={13} color="var(--success)" />
+                      ) : (
+                        <span style={{ width: 13, display: "inline-block" }} />
+                      )}
+                      {tr("推送时自动同步所有标签 (--tags)", "Sync all local tags on push (--tags)")}
+                    </span>
+                    <span className="badge badge-warning">{tagsCount}</span>
+                  </button>
+                  <div className="context-menu-sep" />
+                  <button
+                    className="context-menu-item"
+                    disabled={tagsCount === 0}
+                    onClick={() => {
+                      setPushMenuOpen(false);
+                      onPushAllTags();
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <Tags size={12} color="var(--warning)" />{" "}
+                      {tr("仅推送所有本地标签到远程 (git push --tags)", "Push All Local Tags Only (git push --tags)")}
+                    </span>
+                    <span className="badge badge-neutral">{tagsCount}</span>
+                  </button>
+                  <div className="context-menu-sep" />
+                  <button
+                    className="context-menu-item danger"
+                    onClick={() => {
+                      setPushMenuOpen(false);
+                      onForcePush();
+                    }}
+                  >
+                    <span>
+                      {tr(
+                        "安全强制推送当前分支 (--force-with-lease)",
+                        "Force Push Safely (--force-with-lease)"
+                      )}
+                    </span>
+                  </button>
+                </div>
               )}
-            </button>
+            </div>
 
             <button
               className="btn"

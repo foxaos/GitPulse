@@ -43,6 +43,7 @@ interface BranchExplorerProps {
   onDeleteBranch: (branch: BranchInfo) => void;
   onCreatePullRequest: (branchName: string) => void;
   onCheckoutTag: (tagName: string) => void;
+  onPushTag?: (tagName: string) => void;
   onJumpToHistoryRef: (ref: string) => void;
   onOpenStashTab: () => void;
   onOpenRemotesSettings: () => void;
@@ -79,6 +80,7 @@ export const BranchExplorer: React.FC<BranchExplorerProps> = ({
   onDeleteBranch,
   onCreatePullRequest,
   onCheckoutTag,
+  onPushTag,
   onJumpToHistoryRef,
   onOpenStashTab,
   onOpenRemotesSettings,
@@ -718,10 +720,19 @@ export const BranchExplorer: React.FC<BranchExplorerProps> = ({
                       <span className="truncate">{t.name}</span>
                     </div>
                     <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                      {onPushTag && remotes.length > 0 && (
+                        <button
+                          className="btn-ghost btn-xs"
+                          onClick={() => onPushTag(t.name)}
+                          title={tr(`推送标签 ${t.name} 到远程仓库`, `Push tag ${t.name} to remote`)}
+                        >
+                          {tr("推送", "Push")}
+                        </button>
+                      )}
                       <button
                         className="btn-ghost btn-xs"
                         onClick={() => onCheckoutTag(t.name)}
-                        title="检出此标签版本"
+                        title={tr("检出此标签版本", "Checkout this tag")}
                       >
                         {tr("检出", "Checkout")}
                       </button>
