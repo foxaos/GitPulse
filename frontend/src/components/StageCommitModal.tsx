@@ -171,15 +171,16 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
           const same = unstagedAll.find((f) => f.path === prev.path);
           if (same) return same;
         }
-        if (unstagedAll.length > 0) return unstagedAll[0];
+        if (status.conflicted.length > 0) return status.conflicted[0];
         const moved = stagedAll.find((f) => f.path === prev.path);
         if (moved) return moved;
+        if (unstagedAll.length > 0) return unstagedAll[0];
         if (stagedAll.length > 0) return stagedAll[0];
       }
 
       if (initialSelectedFile) {
         const match =
-          [...unstagedAll, ...stagedAll, ...status.conflicted].find(
+          [...status.conflicted, ...unstagedAll, ...stagedAll].find(
             (f) =>
               f.path === initialSelectedFile.path &&
               f.stageArea === initialSelectedFile.stageArea
@@ -187,9 +188,9 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
         if (match) return match;
       }
 
+      if (status.conflicted.length > 0) return status.conflicted[0];
       if (unstagedAll.length > 0) return unstagedAll[0];
       if (stagedAll.length > 0) return stagedAll[0];
-      if (status.conflicted.length > 0) return status.conflicted[0];
       return null;
     });
   }, [open, status, unstagedAll, stagedAll]);
@@ -224,6 +225,16 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, ctxTarget, ignoreModalState.open, customModalPath, localBusy, busy, onClose]);
+
+  useEffect(() => {
+    if (!open || !status) return;
+    if (status.state === "MERGING" && status.conflicted.length === 0 && !remarkMsg.trim()) {
+      setRemarkMsg(
+        `Merge branch into ${status.currentBranch || "HEAD"}`
+      );
+      setRemarkError("");
+    }
+  }, [open, status?.state, status?.conflicted.length]);
 
   useEffect(() => {
     if (!open || !repoPath) return;
@@ -358,7 +369,34 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
     remarkRef.current?.focus();
   };
 
+  const handleResolveConflictItem = (fp: string, strategy: string) => {
+    const isPartialWrite = strategy.startsWith("write::");
+    return runAction(
+      () => gitApi.resolveConflict(repoPath, fp, strategy),
+      isPartialWrite
+        ? tr(
+            `已保存 ${fp} 的当前冲突块选择，请继续处理剩余冲突点`,
+            `Saved block choice in ${fp} — continue resolving remaining blocks`
+          )
+        : tr(
+            `已解决冲突并移入暂存区: ${fp}`,
+            `Resolved conflict and staged: ${fp}`
+          )
+    );
+  };
+
   const handleSubmitCommit = async (pushAfter: boolean) => {
+    if (status.conflicted.length > 0) {
+      setActiveFile(status.conflicted[0]);
+      onToast(
+        "error",
+        tr(
+          `当前仍有 ${status.conflicted.length} 个冲突文件未解决，请先解决冲突后再提交！`,
+          `Please resolve all ${status.conflicted.length} conflicted file(s) before committing!`
+        )
+      );
+      return;
+    }
     const cleanMsg = remarkMsg.trim();
     if (!cleanMsg) {
       const errText = tr(
@@ -1032,19 +1070,58 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
                   <AlertOctagon size={13} />
                   {tr(`冲突项目 (${status.conflicted.length})`, `Conflicts (${status.conflicted.length})`)}
                 </div>
-                {status.conflicted.map((fc) => (
-                  <div
-                    key={fc.path}
-                    className="st-file-row"
-                    onClick={() => setActiveFile(fc)}
-                    onContextMenu={(e) => openFileContextMenu(e, fc, "unstaged")}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                      <FileStatusIcon item={fc} area="conflicted" />
-                      <span className="truncate mono">{fc.path}</span>
+                {status.conflicted.map((fc) => {
+                  const isConfSel =
+                    activeFile?.path === fc.path &&
+                    activeFile?.stageArea === "conflicted";
+                  return (
+                    <div
+                      key={fc.path}
+                      className={`st-file-row ${isConfSel ? "selected" : ""}`}
+                      onClick={() => setActiveFile(fc)}
+                      onContextMenu={(e) => openFileContextMenu(e, fc, "unstaged")}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: 1 }}>
+                        <FileStatusIcon item={fc} area="conflicted" />
+                        <span className="truncate mono" title={`${fc.path} (${fc.statusText})`}>
+                          {fc.path}
+                        </span>
+                      </div>
+                      <div
+                        style={{ display: "flex", gap: 3, flexShrink: 0 }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          className="btn btn-xs"
+                          disabled={isWorking}
+                          onClick={() => handleResolveConflictItem(fc.path, "ours")}
+                          title={tr("整份文件采用我方当前版本", "Accept Ours")}
+                        >
+                          {tr("我方", "Ours")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-xs"
+                          disabled={isWorking}
+                          onClick={() => handleResolveConflictItem(fc.path, "theirs")}
+                          title={tr("整份文件采用对方传入版本", "Accept Theirs")}
+                        >
+                          {tr("对方", "Theirs")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-primary btn-xs"
+                          disabled={isWorking}
+                          onClick={() => handleResolveConflictItem(fc.path, "mark")}
+                          title={tr("标记此冲突文件已解决", "Mark Resolved")}
+                        >
+                          {tr("已解决", "Mark")}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -1157,6 +1234,7 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
               stageArea={activeFile?.stageArea || "commit"}
               ignoreWhitespace={ignoreWhitespace}
               onToggleWhitespace={() => setIgnoreWhitespace((w) => !w)}
+              onResolveConflict={handleResolveConflictItem}
               fileActions={activeFileHeaderActions}
               onToast={onToast}
               onPatchAction={(rawPatch, action, summaryLabel) =>
@@ -1373,9 +1451,7 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
         }
         onOpenCustomActionModal={(path) => setCustomModalPath(path)}
         onTriggerCommit={() => remarkRef.current?.focus()}
-        onResolveConflict={(fp, strategy) =>
-          runAction(() => gitApi.resolveConflict(repoPath, fp, strategy))
-        }
+        onResolveConflict={handleResolveConflictItem}
         onShowHistory={
           onShowHistory
             ? (relPath) => {

@@ -184,7 +184,7 @@ export const gitApi = {
   resolveConflict: (
     repoPath: string,
     filePath: string,
-    strategy: "ours" | "theirs" | "mark"
+    strategy: string
   ): Promise<void> => rawSvc.ResolveConflict(repoPath, filePath, strategy),
 
   getLastCommitMessage: (repoPath: string): Promise<string> =>
@@ -407,7 +407,7 @@ export const gitApi = {
   openWorkingFile: (
     repoPath: string,
     relPath: string,
-    version: "before" | "after" = "after"
+    version: "before" | "after" | "ours" | "theirs" = "after"
   ): Promise<void> =>
     callWithFallback("OpenWorkingFile", [repoPath, relPath, version], async () => {
       const clean = relPath.replace(/\/+$/, "");

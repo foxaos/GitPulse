@@ -108,7 +108,7 @@ interface FileContextMenuProps {
   onOpenIgnoreModal: (primaryPath: string, isDir: boolean) => void;
   onOpenCustomActionModal: (primaryPath: string, isDir: boolean) => void;
   onTriggerCommit: (items: FileChange[]) => void;
-  onResolveConflict: (filePath: string, strategy: "ours" | "theirs" | "mark") => void;
+  onResolveConflict: (filePath: string, strategy: string) => void;
   onShowHistory?: (relPath: string) => void;
   onShowBlame?: (relPath: string) => void;
   onToast: (type: "success" | "error" | "info", text: string) => void;
@@ -468,6 +468,18 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
               }}
             >
               <span>{tr("采用‘对方’版本 (Theirs)", "Use 'Theirs' Version")}</span>
+            </button>
+            <button
+              type="button"
+              className="context-menu-item"
+              onClick={() => {
+                onClose();
+                targetItems
+                  .filter((i) => i.stageArea === "conflicted")
+                  .forEach((i) => onResolveConflict(i.path, "both"));
+              }}
+            >
+              <span>{tr("保留双方全部内容 (Both)", "Keep Both Versions")}</span>
             </button>
             <button
               type="button"

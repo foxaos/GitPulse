@@ -273,6 +273,28 @@ export const App: React.FC = () => {
     refreshActiveRepo();
   }, [activeRepoId]);
 
+  // 当存在冲突文件且当前未选中有效冲突/变更项时，自动定位首个冲突文件以便立即展示冲突点
+  useEffect(() => {
+    if (!status) return;
+    if (status.conflicted.length > 0) {
+      setSelectedFile((prev) => {
+        if (prev) {
+          const all = [
+            ...status.conflicted,
+            ...status.unstaged,
+            ...status.untracked,
+            ...status.staged,
+          ];
+          const found = all.find(
+            (f) => f.path === prev.path && f.stageArea === prev.stageArea
+          );
+          if (found) return found;
+        }
+        return status.conflicted[0];
+      });
+    }
+  }, [status]);
+
   // 选中工作区变更文件时自动刷新 Diff
   useEffect(() => {
     if (!activeRepo || !selectedFile) {
@@ -1281,7 +1303,15 @@ export const App: React.FC = () => {
                   onResolveConflict={(fp, strategy) =>
                     runRepoTask(
                       () => gitApi.resolveConflict(activeRepo.path, fp, strategy),
-                      `已解决冲突: ${fp}`
+                      strategy.startsWith("write::")
+                        ? tr(
+                            `已保存 ${fp} 的冲突块选择，请继续处理剩余冲突点`,
+                            `Saved block resolution in ${fp}`
+                          )
+                        : tr(
+                            `已解决冲突并移入暂存区: ${fp}`,
+                            `Resolved conflict and staged: ${fp}`
+                          )
                     )
                   }
                   onCommit={async (opts: CommitOptions) => {

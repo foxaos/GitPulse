@@ -54,7 +54,7 @@ interface ChangesViewProps {
     action: "stage" | "unstage" | "discard",
     summaryLabel?: string
   ) => void;
-  onResolveConflict: (filePath: string, strategy: "ours" | "theirs" | "mark") => void;
+  onResolveConflict: (filePath: string, strategy: string) => void;
   onCommit: (opts: CommitOptions) => Promise<boolean>;
   onLoadLastCommitMsg: () => Promise<string>;
   onOpenStageModal?: () => void;
@@ -165,6 +165,18 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
   }, [stagedList, unstagedCombined]);
 
   useEffect(() => {
+    if (
+      status &&
+      status.state === "MERGING" &&
+      status.conflicted.length === 0 &&
+      !commitMsg.trim()
+    ) {
+      setCommitMsg(`Merge branch into ${status.currentBranch || "HEAD"}`);
+      setCommitMsgError("");
+    }
+  }, [status?.state, status?.conflicted.length]);
+
+  useEffect(() => {
     if (amend && !commitMsg.trim()) {
       onLoadLastCommitMsg().then((msg) => {
         if (msg) {
@@ -241,6 +253,17 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
   };
 
   const handleDoCommit = async (pushAfter: boolean) => {
+    if (status && status.conflicted.length > 0) {
+      onSelectFile(status.conflicted[0]);
+      onToast(
+        "error",
+        tr(
+          `当前仍有 ${status.conflicted.length} 个冲突文件未解决，请先解决冲突后再提交！`,
+          `Please resolve all ${status.conflicted.length} conflicted file(s) before committing!`
+        )
+      );
+      return;
+    }
     if (!commitMsg.trim()) {
       const msg = tr(
         "提交暂存前必须填写备注内容！",
@@ -756,10 +779,14 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                 `Merge Conflicts (${status.conflicted.length})`
               )}
             </div>
-            {status.conflicted.map((fc) => (
+            {status.conflicted.map((fc) => {
+              const isConfSel =
+                selectedFile?.path === fc.path &&
+                selectedFile?.stageArea === "conflicted";
+              return (
               <div
                 key={fc.path}
-                className="st-file-row"
+                className={`st-file-row ${isConfSel ? "selected" : ""}`}
                 onClick={() => onSelectFile(fc)}
                 onContextMenu={(e) => openFileContextMenu(e, fc, "unstaged")}
               >
@@ -791,7 +818,8 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -1018,6 +1046,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
         stageArea={selectedFile?.stageArea || "commit"}
         ignoreWhitespace={ignoreWhitespace}
         onToggleWhitespace={onToggleWhitespace}
+        onResolveConflict={onResolveConflict}
         onHunkAction={onHunkAction}
         onPatchAction={(rawPatch, action, summaryLabel) =>
           onHunkAction(

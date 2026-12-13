@@ -420,6 +420,10 @@ func (s *GitService) GetFileDiff(repoPath string, filePath string, stageArea str
 		return s.buildDirectoryDiff(repoPath, cleanPath, stageArea), nil
 	}
 
+	if stageArea == "conflicted" {
+		return s.buildConflictedFileDiff(repoPath, cleanPath)
+	}
+
 	if stageArea == "untracked" {
 		return buildUntrackedFileDiff(repoPath, cleanPath)
 	}
@@ -438,7 +442,205 @@ func (s *GitService) GetFileDiff(repoPath string, filePath string, stageArea str
 	if err != nil {
 		return nil, err
 	}
+	if strings.HasPrefix(raw, "diff --cc ") || strings.Contains(raw, "* Unmerged path ") {
+		return s.buildConflictedFileDiff(repoPath, cleanPath)
+	}
 	res := parseUnifiedDiff(raw, filePath)
+	return res, nil
+}
+
+func readGitIndexStageBlob(repoPath string, stage int, relPath string) ([]byte, bool) {
+	spec := fmt.Sprintf(":%d:%s", stage, filepath.ToSlash(relPath))
+	cmd := exec.Command("git", "-C", repoPath, "cat-file", "-p", spec)
+	configureCmdPlatform(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+func isBinaryBytes(data []byte) bool {
+	checkLen := len(data)
+	if checkLen > 8192 {
+		checkLen = 8192
+	}
+	return checkLen > 0 && bytes.IndexByte(data[:checkLen], 0) >= 0
+}
+
+// parseConflictMarkers 解析文本中的标准 Git 冲突标记块（支持 diff2 与 diff3 ||||||| 格式）
+func parseConflictMarkers(rawContent string) []ConflictBlock {
+	normalized := strings.ReplaceAll(rawContent, "\r\n", "\n")
+	if normalized == "" {
+		return []ConflictBlock{}
+	}
+	trimmed := strings.TrimSuffix(normalized, "\n")
+	if trimmed == "" && normalized == "\n" {
+		return []ConflictBlock{}
+	}
+	lines := strings.Split(trimmed, "\n")
+	blocks := make([]ConflictBlock, 0)
+
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		if !strings.HasPrefix(line, "<<<<<<<") {
+			continue
+		}
+		oursLabel := strings.TrimSpace(strings.TrimPrefix(line, "<<<<<<<"))
+		if oursLabel == "" {
+			oursLabel = "HEAD (当前分支)"
+		}
+
+		oursLines := make([]string, 0)
+		baseLines := make([]string, 0)
+		theirsLines := make([]string, 0)
+
+		phase := "ours"
+		sepFound := false
+		endIdx := -1
+		theirsLabel := ""
+
+		for j := i + 1; j < len(lines); j++ {
+			cur := lines[j]
+			if phase == "ours" && strings.HasPrefix(cur, "|||||||") {
+				phase = "base"
+				continue
+			}
+			if (phase == "ours" || phase == "base") && strings.HasPrefix(cur, "=======") {
+				phase = "theirs"
+				sepFound = true
+				continue
+			}
+			if phase == "theirs" && strings.HasPrefix(cur, ">>>>>>>") {
+				endIdx = j
+				theirsLabel = strings.TrimSpace(strings.TrimPrefix(cur, ">>>>>>>"))
+				if theirsLabel == "" {
+					theirsLabel = "传入分支"
+				}
+				break
+			}
+
+			switch phase {
+			case "ours":
+				oursLines = append(oursLines, cur)
+			case "base":
+				baseLines = append(baseLines, cur)
+			case "theirs":
+				theirsLines = append(theirsLines, cur)
+			}
+		}
+
+		if sepFound && endIdx > i {
+			blocks = append(blocks, ConflictBlock{
+				Index:       len(blocks) + 1,
+				StartLine:   i + 1,
+				EndLine:     endIdx + 1,
+				OursLabel:   oursLabel,
+				TheirsLabel: theirsLabel,
+				OursLines:   oursLines,
+				BaseLines:   baseLines,
+				TheirsLines: theirsLines,
+			})
+			i = endIdx
+		}
+	}
+	return blocks
+}
+
+func resolveAllConflictBlocksInText(rawContent string, theirsFirst bool) string {
+	useCRLF := strings.Contains(rawContent, "\r\n")
+	normalized := strings.ReplaceAll(rawContent, "\r\n", "\n")
+	hasTrailingNL := strings.HasSuffix(normalized, "\n")
+	blocks := parseConflictMarkers(normalized)
+	if len(blocks) == 0 {
+		return rawContent
+	}
+
+	trimmed := strings.TrimSuffix(normalized, "\n")
+	lines := strings.Split(trimmed, "\n")
+
+	var outLines []string
+	cursor := 0
+	for _, b := range blocks {
+		startIdx := b.StartLine - 1
+		if startIdx > cursor {
+			outLines = append(outLines, lines[cursor:startIdx]...)
+		}
+		if theirsFirst {
+			outLines = append(outLines, b.TheirsLines...)
+			outLines = append(outLines, b.OursLines...)
+		} else {
+			outLines = append(outLines, b.OursLines...)
+			outLines = append(outLines, b.TheirsLines...)
+		}
+		cursor = b.EndLine
+	}
+	if cursor < len(lines) {
+		outLines = append(outLines, lines[cursor:]...)
+	}
+
+	eol := "\n"
+	if useCRLF {
+		eol = "\r\n"
+	}
+	if len(outLines) == 0 {
+		return ""
+	}
+	joined := strings.Join(outLines, eol)
+	if hasTrailingNL {
+		joined += eol
+	}
+	return joined
+}
+
+func (s *GitService) buildConflictedFileDiff(repoPath string, relPath string) (*FileDiffResult, error) {
+	absPath := filepath.Join(repoPath, filepath.FromSlash(relPath))
+	oursRaw, hasOurs := readGitIndexStageBlob(repoPath, 2, relPath)
+	theirsRaw, hasTheirs := readGitIndexStageBlob(repoPath, 3, relPath)
+	workRaw, workErr := os.ReadFile(absPath)
+
+	res := &FileDiffResult{
+		FilePath:       relPath,
+		IsConflicted:   true,
+		HasOursStage:   hasOurs,
+		HasTheirsStage: hasTheirs,
+		Conflicts:      make([]ConflictBlock, 0),
+		Hunks:          make([]DiffHunk, 0),
+	}
+
+	if isBinaryBytes(workRaw) || isBinaryBytes(oursRaw) || isBinaryBytes(theirsRaw) {
+		res.IsBinary = true
+		res.ConflictSummary = "二进制文件冲突：无法按文本行自动合并，请选择「采用我方版本」或「采用对方版本」"
+		return res, nil
+	}
+
+	if hasOurs {
+		res.OursContent = string(oursRaw)
+	}
+	if hasTheirs {
+		res.TheirsContent = string(theirsRaw)
+	}
+
+	if workErr == nil {
+		res.ConflictContent = string(workRaw)
+		res.Conflicts = parseConflictMarkers(res.ConflictContent)
+	}
+
+	switch {
+	case !hasOurs && hasTheirs:
+		res.ConflictSummary = "删除/修改冲突：我方已删除此文件，而对方修改了此文件。请选择「确认删除（采用我方）」或「保留对方修改（采用对方）」。"
+	case hasOurs && !hasTheirs:
+		res.ConflictSummary = "修改/删除冲突：我方修改了此文件，而对方已删除此文件。请选择「保留我方修改（采用我方）」或「确认删除（采用对方）」。"
+	case len(res.Conflicts) > 0:
+		res.ConflictSummary = fmt.Sprintf("检测到 %d 处文本冲突点：可逐处选择采用我方、采用对方或保留双方，也可一键解决整个文件。", len(res.Conflicts))
+	default:
+		res.ConflictSummary = "文件中已无未处理的 <<<<<<< 冲突标记，确认内容无误后可点击「标记为已解决」加入暂存区。"
+	}
+
+	for _, b := range res.Conflicts {
+		res.Additions += len(b.TheirsLines)
+		res.Deletions += len(b.OursLines)
+	}
 	return res, nil
 }
 
@@ -909,27 +1111,86 @@ func (s *GitService) ApplyHunkPatch(repoPath string, rawPatch string, action str
 	return err
 }
 
-// ResolveConflict 图形化冲突快速解决：ours(采用当前分支) | theirs(采用传入分支) | mark(标记已解决)
+// ResolveConflict 图形化冲突解决：支持 ours | theirs | both | both-theirs-first | mark | write::<content> | resolve-content::<content>
 func (s *GitService) ResolveConflict(repoPath string, filePath string, strategy string) error {
 	if err := validateRepoPath(repoPath); err != nil {
 		return err
 	}
+	cleanRel := strings.TrimSuffix(strings.TrimSpace(filePath), "/")
+	if cleanRel == "" {
+		return errors.New("冲突文件路径不能为空")
+	}
+	fsRel := filepath.Clean(filepath.FromSlash(cleanRel))
+	if strings.HasPrefix(fsRel, "..") || filepath.IsAbs(fsRel) {
+		return fmt.Errorf("非法的仓库内相对路径: %s", filePath)
+	}
+	absTarget := filepath.Join(repoPath, fsRel)
+
+	if strings.HasPrefix(strategy, "write::") {
+		newContent := strings.TrimPrefix(strategy, "write::")
+		if err := os.MkdirAll(filepath.Dir(absTarget), 0755); err != nil {
+			return err
+		}
+		return os.WriteFile(absTarget, []byte(newContent), 0644)
+	}
+
+	if strings.HasPrefix(strategy, "resolve-content::") {
+		newContent := strings.TrimPrefix(strategy, "resolve-content::")
+		if err := os.MkdirAll(filepath.Dir(absTarget), 0755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(absTarget, []byte(newContent), 0644); err != nil {
+			return err
+		}
+		_, err := s.runner.Run(repoPath, "add", "--", cleanRel)
+		return err
+	}
+
 	switch strategy {
 	case "ours":
-		if _, err := s.runner.Run(repoPath, "checkout", "--ours", "--", filePath); err != nil {
+		if _, hasOurs := readGitIndexStageBlob(repoPath, 2, cleanRel); !hasOurs {
+			// 我方在合并前已删除该文件（DU 冲突）：采用我方即确认从索引与工作区移除
+			_, err := s.runner.Run(repoPath, "rm", "-f", "--", cleanRel)
 			return err
 		}
-		_, err := s.runner.Run(repoPath, "add", "--", filePath)
+		if _, err := s.runner.Run(repoPath, "checkout", "--ours", "--", cleanRel); err != nil {
+			return err
+		}
+		_, err := s.runner.Run(repoPath, "add", "--", cleanRel)
 		return err
+
 	case "theirs":
-		if _, err := s.runner.Run(repoPath, "checkout", "--theirs", "--", filePath); err != nil {
+		if _, hasTheirs := readGitIndexStageBlob(repoPath, 3, cleanRel); !hasTheirs {
+			// 对方在合并前已删除该文件（UD 冲突）：采用对方即确认从索引与工作区移除
+			_, err := s.runner.Run(repoPath, "rm", "-f", "--", cleanRel)
 			return err
 		}
-		_, err := s.runner.Run(repoPath, "add", "--", filePath)
+		if _, err := s.runner.Run(repoPath, "checkout", "--theirs", "--", cleanRel); err != nil {
+			return err
+		}
+		_, err := s.runner.Run(repoPath, "add", "--", cleanRel)
 		return err
+
+	case "both", "both-theirs-first":
+		raw, err := os.ReadFile(absTarget)
+		if err != nil {
+			return fmt.Errorf("无法读取工作区冲突文件以合并双方内容: %w", err)
+		}
+		resolved := resolveAllConflictBlocksInText(string(raw), strategy == "both-theirs-first")
+		if err := os.WriteFile(absTarget, []byte(resolved), 0644); err != nil {
+			return err
+		}
+		_, err = s.runner.Run(repoPath, "add", "--", cleanRel)
+		return err
+
 	case "mark":
-		_, err := s.runner.Run(repoPath, "add", "--", filePath)
+		if _, statErr := os.Stat(absTarget); os.IsNotExist(statErr) {
+			_, err := s.runner.Run(repoPath, "rm", "-f", "--ignore-unmatch", "--", cleanRel)
+			return err
+		}
+		_, err := s.runner.Run(repoPath, "add", "--", cleanRel)
 		return err
+
 	default:
 		return fmt.Errorf("未知的冲突解决策略: %s", strategy)
 	}
@@ -2099,7 +2360,22 @@ func (s *GitService) OpenWorkingFile(repoPath string, relPath string, version st
 	}
 
 	targetToOpen := filepath.Join(repoPath, filepath.FromSlash(clean))
-	if strings.ToLower(strings.TrimSpace(version)) == "before" {
+	verLower := strings.ToLower(strings.TrimSpace(version))
+	if verLower == "ours" || verLower == "theirs" {
+		stageNum := 2
+		if verLower == "theirs" {
+			stageNum = 3
+		}
+		raw, ok := readGitIndexStageBlob(repoPath, stageNum, clean)
+		if !ok {
+			return fmt.Errorf("该冲突文件不存在对应的 %s 版本", verLower)
+		}
+		tmpFile := filepath.Join(os.TempDir(), fmt.Sprintf("gitpulse-%s-%s", verLower, filepath.Base(clean)))
+		if wErr := os.WriteFile(tmpFile, raw, 0644); wErr != nil {
+			return wErr
+		}
+		targetToOpen = tmpFile
+	} else if verLower == "before" {
 		slashPath := filepath.ToSlash(clean)
 		var raw []byte
 		var err error

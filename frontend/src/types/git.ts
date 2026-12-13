@@ -85,6 +85,17 @@ export interface DiffHunk {
   deletedCnt: number;
 }
 
+export interface ConflictBlock {
+  index: number;
+  startLine: number;
+  endLine: number;
+  oursLabel: string;
+  theirsLabel: string;
+  oursLines: string[];
+  baseLines: string[];
+  theirsLines: string[];
+}
+
 export interface FileDiffResult {
   filePath: string;
   oldPath: string;
@@ -93,6 +104,14 @@ export interface FileDiffResult {
   isDeleted: boolean;
   isDirectory?: boolean;
   directorySummary?: string;
+  isConflicted?: boolean;
+  conflictSummary?: string;
+  conflictContent?: string;
+  oursContent?: string;
+  theirsContent?: string;
+  hasOursStage?: boolean;
+  hasTheirsStage?: boolean;
+  conflicts?: ConflictBlock[];
   rawDiff: string;
   fileHeader: string;
   hunks: DiffHunk[];

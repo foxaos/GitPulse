@@ -85,20 +85,40 @@ type DiffHunk struct {
 	DeletedCnt int        `json:"deletedCnt"`
 }
 
-// FileDiffResult 表示单文件的结构化 Diff 结果
+// ConflictBlock 表示冲突文件中的单处冲突点（<<<<<<< ... ======= ... >>>>>>>）
+type ConflictBlock struct {
+	Index       int      `json:"index"`
+	StartLine   int      `json:"startLine"`
+	EndLine     int      `json:"endLine"`
+	OursLabel   string   `json:"oursLabel"`
+	TheirsLabel string   `json:"theirsLabel"`
+	OursLines   []string `json:"oursLines"`
+	BaseLines   []string `json:"baseLines"`
+	TheirsLines []string `json:"theirsLines"`
+}
+
+// FileDiffResult 表示单文件的结构化 Diff 结果（含合并冲突块解析详情）
 type FileDiffResult struct {
-	FilePath         string     `json:"filePath"`
-	OldPath          string     `json:"oldPath"`
-	IsBinary         bool       `json:"isBinary"`
-	IsNew            bool       `json:"isNew"`
-	IsDeleted        bool       `json:"isDeleted"`
-	IsDirectory      bool       `json:"isDirectory"`
-	DirectorySummary string     `json:"directorySummary"`
-	RawDiff          string     `json:"rawDiff"`
-	FileHeader       string     `json:"fileHeader"`
-	Hunks            []DiffHunk `json:"hunks"`
-	Additions        int        `json:"additions"`
-	Deletions        int        `json:"deletions"`
+	FilePath         string          `json:"filePath"`
+	OldPath          string          `json:"oldPath"`
+	IsBinary         bool            `json:"isBinary"`
+	IsNew            bool            `json:"isNew"`
+	IsDeleted        bool            `json:"isDeleted"`
+	IsDirectory      bool            `json:"isDirectory"`
+	DirectorySummary string          `json:"directorySummary"`
+	IsConflicted     bool            `json:"isConflicted"`
+	ConflictSummary  string          `json:"conflictSummary"`
+	ConflictContent  string          `json:"conflictContent"`
+	OursContent      string          `json:"oursContent"`
+	TheirsContent    string          `json:"theirsContent"`
+	HasOursStage     bool            `json:"hasOursStage"`
+	HasTheirsStage   bool            `json:"hasTheirsStage"`
+	Conflicts        []ConflictBlock `json:"conflicts"`
+	RawDiff          string          `json:"rawDiff"`
+	FileHeader       string          `json:"fileHeader"`
+	Hunks            []DiffHunk      `json:"hunks"`
+	Additions        int             `json:"additions"`
+	Deletions        int             `json:"deletions"`
 }
 
 // CommitRefBadge 表示挂载在某个提交上的引用标签（分支、远程分支、Tag、HEAD）

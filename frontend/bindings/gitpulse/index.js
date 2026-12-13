@@ -19,6 +19,7 @@ export {
     CommitNode,
     CommitOptions,
     CommitRefBadge,
+    ConflictBlock,
     DiffHunk,
     DiffLine,
     FileChange,

@@ -854,7 +854,7 @@ export function ResetToCommit(repoPath, targetRef, mode) {
 }
 
 /**
- * ResolveConflict 图形化冲突快速解决：ours(采用当前分支) | theirs(采用传入分支) | mark(标记已解决)
+ * ResolveConflict 图形化冲突解决：支持 ours | theirs | both | both-theirs-first | mark | write::<content> | resolve-content::<content>
  * @param {string} repoPath
  * @param {string} filePath
  * @param {string} strategy

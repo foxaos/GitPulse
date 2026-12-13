@@ -973,6 +973,98 @@ export class CommitRefBadge {
 }
 
 /**
+ * ConflictBlock 表示冲突文件中的单处冲突点（<<<<<<< ... ======= ... >>>>>>>）
+ */
+export class ConflictBlock {
+    /**
+     * Creates a new ConflictBlock instance.
+     * @param {Partial<ConflictBlock>} [$$source = {}] - The source object to create the ConflictBlock.
+     */
+    constructor($$source = {}) {
+        if (!("index" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["index"] = 0;
+        }
+        if (!("startLine" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["startLine"] = 0;
+        }
+        if (!("endLine" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["endLine"] = 0;
+        }
+        if (!("oursLabel" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["oursLabel"] = "";
+        }
+        if (!("theirsLabel" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["theirsLabel"] = "";
+        }
+        if (!("oursLines" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["oursLines"] = [];
+        }
+        if (!("baseLines" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["baseLines"] = [];
+        }
+        if (!("theirsLines" in $$source)) {
+            /**
+             * @member
+             * @type {string[]}
+             */
+            this["theirsLines"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ConflictBlock instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ConflictBlock}
+     */
+    static createFrom($$source = {}) {
+        const $$createField5_0 = $$createType4;
+        const $$createField6_0 = $$createType4;
+        const $$createField7_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("oursLines" in $$parsedSource) {
+            $$parsedSource["oursLines"] = $$createField5_0($$parsedSource["oursLines"]);
+        }
+        if ("baseLines" in $$parsedSource) {
+            $$parsedSource["baseLines"] = $$createField6_0($$parsedSource["baseLines"]);
+        }
+        if ("theirsLines" in $$parsedSource) {
+            $$parsedSource["theirsLines"] = $$createField7_0($$parsedSource["theirsLines"]);
+        }
+        return new ConflictBlock(/** @type {Partial<ConflictBlock>} */($$parsedSource));
+    }
+}
+
+/**
  * DiffHunk 表示可独立暂存、取消暂存或丢弃的单个差异代码块
  */
 export class DiffHunk {
@@ -1205,7 +1297,7 @@ export class FileChange {
 }
 
 /**
- * FileDiffResult 表示单文件的结构化 Diff 结果
+ * FileDiffResult 表示单文件的结构化 Diff 结果（含合并冲突块解析详情）
  */
 export class FileDiffResult {
     /**
@@ -1262,6 +1354,62 @@ export class FileDiffResult {
              */
             this["directorySummary"] = "";
         }
+        if (!("isConflicted" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["isConflicted"] = false;
+        }
+        if (!("conflictSummary" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["conflictSummary"] = "";
+        }
+        if (!("conflictContent" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["conflictContent"] = "";
+        }
+        if (!("oursContent" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["oursContent"] = "";
+        }
+        if (!("theirsContent" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["theirsContent"] = "";
+        }
+        if (!("hasOursStage" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["hasOursStage"] = false;
+        }
+        if (!("hasTheirsStage" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["hasTheirsStage"] = false;
+        }
+        if (!("conflicts" in $$source)) {
+            /**
+             * @member
+             * @type {ConflictBlock[]}
+             */
+            this["conflicts"] = [];
+        }
         if (!("rawDiff" in $$source)) {
             /**
              * @member
@@ -1307,10 +1455,14 @@ export class FileDiffResult {
      * @returns {FileDiffResult}
      */
     static createFrom($$source = {}) {
-        const $$createField9_0 = $$createType12;
+        const $$createField14_0 = $$createType12;
+        const $$createField17_0 = $$createType14;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("conflicts" in $$parsedSource) {
+            $$parsedSource["conflicts"] = $$createField14_0($$parsedSource["conflicts"]);
+        }
         if ("hunks" in $$parsedSource) {
-            $$parsedSource["hunks"] = $$createField9_0($$parsedSource["hunks"]);
+            $$parsedSource["hunks"] = $$createField17_0($$parsedSource["hunks"]);
         }
         return new FileDiffResult(/** @type {Partial<FileDiffResult>} */($$parsedSource));
     }
@@ -2143,10 +2295,10 @@ export class RepoStatus {
      * @returns {RepoStatus}
      */
     static createFrom($$source = {}) {
-        const $$createField10_0 = $$createType14;
-        const $$createField11_0 = $$createType14;
-        const $$createField12_0 = $$createType14;
-        const $$createField13_0 = $$createType14;
+        const $$createField10_0 = $$createType16;
+        const $$createField11_0 = $$createType16;
+        const $$createField12_0 = $$createType16;
+        const $$createField13_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("staged" in $$parsedSource) {
             $$parsedSource["staged"] = $$createField10_0($$parsedSource["staged"]);
@@ -2523,7 +2675,9 @@ const $$createType7 = GraphEdge.createFrom;
 const $$createType8 = $Create.Array($$createType7);
 const $$createType9 = DiffLine.createFrom;
 const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = DiffHunk.createFrom;
+const $$createType11 = ConflictBlock.createFrom;
 const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = FileChange.createFrom;
+const $$createType13 = DiffHunk.createFrom;
 const $$createType14 = $Create.Array($$createType13);
+const $$createType15 = FileChange.createFrom;
+const $$createType16 = $Create.Array($$createType15);

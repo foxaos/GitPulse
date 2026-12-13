@@ -23,6 +23,7 @@ import {
 } from "../utils/patch";
 import { useI18n } from "../i18n";
 import { FileStatusIcon } from "./FileContextMenu";
+import { ConflictResolverPanel } from "./ConflictResolverPanel";
 import { gitApi, extractErrorMessage } from "../services/api";
 
 interface DiffViewerProps {
@@ -39,6 +40,7 @@ interface DiffViewerProps {
     action: "stage" | "unstage" | "discard",
     summaryLabel?: string
   ) => void;
+  onResolveConflict?: (filePath: string, strategy: string) => void | Promise<void>;
   fileActions?: React.ReactNode;
   onToast?: (type: "success" | "error" | "info", msg: string) => void;
 }
@@ -97,6 +99,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   onToggleWhitespace,
   onHunkAction,
   onPatchAction,
+  onResolveConflict,
   fileActions,
   onToast,
 }) => {
@@ -597,7 +600,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       </div>
 
       {/* 操作提示条 */}
-      {interactiveLines && !diff.isBinary && !diff.isDirectory && diff.hunks.length > 0 && (
+      {interactiveLines && !diff.isConflicted && !diff.isBinary && !diff.isDirectory && diff.hunks.length > 0 && (
         <div
           style={{
             padding: "4px 12px",
@@ -616,7 +619,15 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
 
       {/* Diff 主体：目录预览 / 图2 二进制与无文本变化面板 / 行级代码块表格 */}
       <div className="diff-container mono">
-        {diff.isDirectory ? (
+        {diff.isConflicted || stageArea === "conflicted" ? (
+          <ConflictResolverPanel
+            repoPath={repoPath}
+            diff={diff}
+            viewMode={viewMode}
+            onResolveConflict={onResolveConflict}
+            onToast={onToast}
+          />
+        ) : diff.isDirectory ? (
           <div
             style={{
               padding: "36px 24px",

@@ -687,3 +687,113 @@ func TestPullPushUntrackedUnrelatedAndNonFastForward(t *testing.T) {
 		t.Fatalf("Push to empty remote failed: %v", err)
 	}
 }
+
+func TestConflictDetectionBlockParsingAndResolution(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+
+	svc := NewGitService()
+
+	repoDir := filepath.Join(t.TempDir(), "conflict-demo")
+	if _, err := svc.InitRepository(InitOptions{
+		Path:          repoDir,
+		DefaultBranch: "master",
+		CreateReadme:  false,
+		InitialCommit: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = svc.SetGitConfig(repoDir, "local", "user.name", "Tester")
+	_ = svc.SetGitConfig(repoDir, "local", "user.email", "tester@gitpulse.local")
+
+	_ = os.WriteFile(filepath.Join(repoDir, ".gitignore"), []byte("# Header\nlineA\n# Mid\nlineB\n# Tail\n"), 0644)
+	_ = os.WriteFile(filepath.Join(repoDir, "del_conflict.txt"), []byte("v1\n"), 0644)
+	_ = svc.StageAll(repoDir)
+	if _, err := svc.Commit(repoDir, CommitOptions{Message: "base commit"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 分支 other 修改两处并修改 del_conflict.txt
+	if err := svc.CreateBranch(repoDir, "other", "HEAD", true); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(repoDir, ".gitignore"), []byte("# Header\ntheirs_A\n# Mid\ntheirs_B\n# Tail\n"), 0644)
+	_ = os.WriteFile(filepath.Join(repoDir, "del_conflict.txt"), []byte("v2_modified_by_theirs\n"), 0644)
+	_ = svc.StageAll(repoDir)
+	if _, err := svc.Commit(repoDir, CommitOptions{Message: "other changes"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 回到 master 修改两处为不同内容并删除 del_conflict.txt
+	if err := svc.SwitchBranch(repoDir, "master", false); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(repoDir, ".gitignore"), []byte("# Header\nours_A\n# Mid\nours_B\n# Tail\n"), 0644)
+	if err := svc.RemovePaths(repoDir, []string{"del_conflict.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = svc.StageAll(repoDir)
+	if _, err := svc.Commit(repoDir, CommitOptions{Message: "master changes"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 执行合并触发两处文本冲突 + 一处删除/修改冲突
+	_, mergeErr := svc.MergeBranch(repoDir, "other", false, false, "")
+	if mergeErr == nil {
+		t.Fatalf("expected merge conflict error")
+	}
+
+	st, err := svc.GetRepoStatus(repoDir)
+	if err != nil || len(st.Conflicted) != 2 {
+		t.Fatalf("expected 2 conflicted files, got err=%v conflicted=%+v", err, st.Conflicted)
+	}
+
+	// 1. 验证 .gitignore 解析出 2 处冲突点
+	cDiff, err := svc.GetFileDiff(repoDir, ".gitignore", "conflicted", false)
+	if err != nil || !cDiff.IsConflicted || len(cDiff.Conflicts) != 2 {
+		t.Fatalf("expected 2 conflict blocks in .gitignore, err=%v diff=%+v", err, cDiff)
+	}
+	if cDiff.Conflicts[0].OursLines[0] != "ours_A" || cDiff.Conflicts[0].TheirsLines[0] != "theirs_A" {
+		t.Fatalf("unexpected block #1 lines: %+v", cDiff.Conflicts[0])
+	}
+
+	// 模拟前端先解决第 1 处冲突点（write::），保留第 2 处冲突点
+	b2 := cDiff.Conflicts[1]
+	partialContent := "# Header\nours_A\ntheirs_A\n# Mid\n<<<<<<< HEAD\n" +
+		strings.Join(b2.OursLines, "\n") + "\n=======\n" +
+		strings.Join(b2.TheirsLines, "\n") + "\n>>>>>>> other\n# Tail\n"
+	if err := svc.ResolveConflict(repoDir, ".gitignore", "write::"+partialContent); err != nil {
+		t.Fatalf("ResolveConflict write:: failed: %v", err)
+	}
+	cDiffAfter1, err := svc.GetFileDiff(repoDir, ".gitignore", "conflicted", false)
+	if err != nil || len(cDiffAfter1.Conflicts) != 1 {
+		t.Fatalf("expected 1 remaining conflict block after write::, got %d", len(cDiffAfter1.Conflicts))
+	}
+
+	// 解决剩余冲突（测试 both 策略自动保留双方并加入暂存区）
+	if err := svc.ResolveConflict(repoDir, ".gitignore", "both"); err != nil {
+		t.Fatalf("ResolveConflict both failed: %v", err)
+	}
+	giBytes, _ := os.ReadFile(filepath.Join(repoDir, ".gitignore"))
+	if strings.Contains(string(giBytes), "<<<<<<<") || !strings.Contains(string(giBytes), "ours_B") || !strings.Contains(string(giBytes), "theirs_B") {
+		t.Fatalf("unexpected resolved .gitignore content: %s", string(giBytes))
+	}
+
+	// 2. 验证删除/修改冲突（DU：我方已删除，对方修改）采用 ours 确认删除不会报错
+	delDiff, err := svc.GetFileDiff(repoDir, "del_conflict.txt", "conflicted", false)
+	if err != nil || delDiff.HasOursStage || !delDiff.HasTheirsStage {
+		t.Fatalf("unexpected DU conflict stages: err=%v diff=%+v", err, delDiff)
+	}
+	if err := svc.ResolveConflict(repoDir, "del_conflict.txt", "ours"); err != nil {
+		t.Fatalf("ResolveConflict ours on DU delete-modify conflict failed: %v", err)
+	}
+
+	stClean, err := svc.GetRepoStatus(repoDir)
+	if err != nil || len(stClean.Conflicted) != 0 {
+		t.Fatalf("expected 0 conflicted files after resolution, got %+v", stClean.Conflicted)
+	}
+	if _, err := svc.Commit(repoDir, CommitOptions{Message: "merge: resolve conflicts"}); err != nil {
+		t.Fatalf("Commit after resolving all conflicts failed: %v", err)
+	}
+}
