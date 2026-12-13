@@ -1,0 +1,41 @@
+version: '3'
+
+includes:
+  common: ../Taskfile.yml
+
+vars:
+  APP_NAME: '{{.APP_NAME | default "GitPulse"}}'
+  BIN_DIR: '{{.BIN_DIR | default "bin"}}'
+
+tasks:
+  build:
+    summary: 构建 macOS 原生可执行文件
+    cmds:
+      - task: common:generate:bindings
+      - task: common:build:frontend
+        vars:
+          PRODUCTION: '{{if eq .DEV "true"}}false{{else}}true{{end}}'
+      - go build -buildvcs=false {{if ne .DEV "true"}}-tags "production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}}" -trimpath -ldflags="-w -s"{{else}}{{if .EXTRA_TAGS}}-tags "{{.EXTRA_TAGS}}" {{end}}-gcflags=all="-l"{{end}} -o "{{.BIN_DIR}}/{{.APP_NAME}}" .
+    env:
+      GOOS: darwin
+      CGO_ENABLED: 1
+      CGO_LDFLAGS: "-framework UniformTypeIdentifiers"
+
+  package:
+    summary: 打包 macOS .app 应用包
+    cmds:
+      - task: build
+        vars:
+          DEV: "false"
+          APP_NAME: '{{.APP_NAME}}'
+          BIN_DIR: '{{.BIN_DIR}}'
+          EXTRA_TAGS: '{{.EXTRA_TAGS}}'
+      - mkdir -p "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS"
+      - mkdir -p "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources"
+      - cp build/darwin/Info.plist "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Info.plist"
+      - cp "{{.BIN_DIR}}/{{.APP_NAME}}" "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS/{{.APP_NAME}}"
+
+  run:
+    summary: 运行 macOS 可执行程序
+    cmds:
+      - './{{.BIN_DIR}}/{{.APP_NAME}}'

@@ -1,0 +1,51 @@
+version: '3'
+
+includes:
+  common: ./build/Taskfile.yml
+  windows: ./build/windows/Taskfile.yml
+  darwin: ./build/darwin/Taskfile.yml
+  linux: ./build/linux/Taskfile.yml
+
+vars:
+  APP_NAME: "GitPulse"
+  BIN_DIR: "bin"
+  VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
+  GOOS: '{{.GOOS | default OS}}'
+
+tasks:
+  build:
+    summary: 编译构建当前平台的桌面可执行文件 (产物位于 bin/)
+    cmds:
+      - task: '{{.GOOS}}:build'
+        vars:
+          APP_NAME: '{{.APP_NAME}}'
+          BIN_DIR: '{{.BIN_DIR}}'
+          DEV: '{{.DEV | default "false"}}'
+          EXTRA_TAGS: '{{.EXTRA_TAGS}}'
+
+  package:
+    summary: 打包当前平台发布程序
+    cmds:
+      - task: '{{.GOOS}}:package'
+        vars:
+          APP_NAME: '{{.APP_NAME}}'
+          BIN_DIR: '{{.BIN_DIR}}'
+          EXTRA_TAGS: '{{.EXTRA_TAGS}}'
+
+  run:
+    summary: 运行已编译构建的桌面应用
+    cmds:
+      - task: '{{.GOOS}}:run'
+        vars:
+          APP_NAME: '{{.APP_NAME}}'
+          BIN_DIR: '{{.BIN_DIR}}'
+
+  dev:
+    summary: 启动 Wails v3.1 开发热重载模式
+    cmds:
+      - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
+
+  bindings:
+    summary: 重新生成前端 Wails v3.1 服务绑定代码
+    cmds:
+      - task: common:generate:bindings

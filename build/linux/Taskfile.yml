@@ -1,0 +1,36 @@
+version: '3'
+
+includes:
+  common: ../Taskfile.yml
+
+vars:
+  APP_NAME: '{{.APP_NAME | default "GitPulse"}}'
+  BIN_DIR: '{{.BIN_DIR | default "bin"}}'
+
+tasks:
+  build:
+    summary: 构建 Linux (GTK4 + WebKitGTK 6.0) 原生可执行文件
+    cmds:
+      - task: common:generate:bindings
+      - task: common:build:frontend
+        vars:
+          PRODUCTION: '{{if eq .DEV "true"}}false{{else}}true{{end}}'
+      - go build -buildvcs=false {{if ne .DEV "true"}}-tags "production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}}" -trimpath -ldflags="-w -s"{{else}}{{if .EXTRA_TAGS}}-tags "{{.EXTRA_TAGS}}" {{end}}-gcflags=all="-l"{{end}} -o "{{.BIN_DIR}}/{{.APP_NAME}}" .
+    env:
+      GOOS: linux
+      CGO_ENABLED: 1
+
+  package:
+    summary: 构建 Linux 生产发布二进制
+    cmds:
+      - task: build
+        vars:
+          DEV: "false"
+          APP_NAME: '{{.APP_NAME}}'
+          BIN_DIR: '{{.BIN_DIR}}'
+          EXTRA_TAGS: '{{.EXTRA_TAGS}}'
+
+  run:
+    summary: 运行 Linux 可执行程序
+    cmds:
+      - './{{.BIN_DIR}}/{{.APP_NAME}}'

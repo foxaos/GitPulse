@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 240" width="860" height="240" role="img" aria-label="GitPulse logo">
+  <defs>
+    <linearGradient id="wm-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#141C2A"/>
+      <stop offset="0.55" stop-color="#0D1420"/>
+      <stop offset="1" stop-color="#0A0E16"/>
+    </linearGradient>
+    <linearGradient id="wm-ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#38BDF8"/>
+      <stop offset="0.5" stop-color="#22D3EE"/>
+      <stop offset="1" stop-color="#A855F7"/>
+    </linearGradient>
+    <linearGradient id="wm-trunk" gradientUnits="userSpaceOnUse" x1="168" y1="392" x2="168" y2="152">
+      <stop offset="0" stop-color="#0284C7"/>
+      <stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="wm-violet" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#7C3AED"/>
+      <stop offset="1" stop-color="#C084FC"/>
+    </linearGradient>
+    <linearGradient id="wm-text" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7DD3FC"/>
+      <stop offset="1" stop-color="#C084FC"/>
+    </linearGradient>
+    <filter id="wm-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+  </defs>
+
+  <!-- 深色底板，兼容 GitHub 明暗主题 -->
+  <rect x="0" y="0" width="860" height="240" rx="28" fill="#0D1117"/>
+
+  <!-- 左侧图标 -->
+  <g transform="translate(6 10) scale(0.42)">
+    <rect x="12" y="12" width="488" height="488" rx="116" fill="url(#wm-bg)" stroke="url(#wm-ring)" stroke-width="10"/>
+    <rect x="30" y="30" width="452" height="452" rx="100" fill="none" stroke="#38BDF8" stroke-opacity="0.16" stroke-width="2"/>
+    <g filter="url(#wm-glow)" opacity="0.45" fill="none" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M168 392 V152" stroke="#38BDF8"/>
+      <path d="M168 152 C244 152 282 178 348 220" stroke="#22C55E"/>
+      <path d="M168 392 L292 318 L348 250" stroke="#A855F7"/>
+    </g>
+    <g fill="none" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M168 392 V152" stroke="url(#wm-trunk)"/>
+      <path d="M168 152 C244 152 282 178 348 220" stroke="#22C55E"/>
+      <path d="M168 392 L292 318 L348 250" stroke="url(#wm-violet)"/>
+    </g>
+    <path d="M168 248 L190 238 L146 220 L188 202 L168 194" fill="none" stroke="#E0F2FE" stroke-opacity="0.95" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="168" cy="152" r="31" fill="#22C55E"/>
+    <circle cx="168" cy="152" r="13" fill="#0A0E16"/>
+    <circle cx="168" cy="282" r="26" fill="#38BDF8"/>
+    <circle cx="168" cy="282" r="11" fill="#0A0E16"/>
+    <circle cx="168" cy="392" r="31" fill="#38BDF8"/>
+    <circle cx="168" cy="392" r="13" fill="#0A0E16"/>
+    <circle cx="348" cy="220" r="31" fill="#A855F7"/>
+    <circle cx="348" cy="220" r="13" fill="#0A0E16"/>
+  </g>
+
+  <!-- 文字标识 -->
+  <text x="252" y="132" font-family="Inter, 'Segoe UI', 'PingFang SC', Arial, sans-serif" font-size="104" font-weight="800" letter-spacing="-2" fill="#E6EDF3">Git<tspan fill="url(#wm-text)">Pulse</tspan></text>
+  <text x="255" y="178" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="25" font-weight="600" letter-spacing="3" fill="#7DD3FC" fill-opacity="0.85">MULTI-REPOSITORY VISUAL GIT CLIENT</text>
+</svg>

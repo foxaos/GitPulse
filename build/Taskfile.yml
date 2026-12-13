@@ -1,0 +1,62 @@
+version: '3'
+
+vars:
+  APP_NAME: '{{.APP_NAME | default "GitPulse"}}'
+  BIN_DIR: '{{.BIN_DIR | default "bin"}}'
+  VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
+
+tasks:
+  go:mod:tidy:
+    summary: 自动同步 Go 模块依赖
+    run: once
+    cmds:
+      - go mod tidy
+
+  install:frontend:deps:
+    summary: 安装前端 npm 依赖
+    run: once
+    dir: frontend
+    sources:
+      - package.json
+      - package-lock.json
+    generates:
+      - node_modules
+    cmds:
+      - npm install
+
+  generate:bindings:
+    summary: 生成 Go 与前端 Wails v3.1 绑定代码
+    deps:
+      - go:mod:tidy
+    cmds:
+      - wails3 generate bindings -clean=true
+
+  build:frontend:
+    summary: 构建前端生产静态包至 frontend/dist
+    dir: frontend
+    deps:
+      - install:frontend:deps
+    env:
+      PRODUCTION: '{{.PRODUCTION | default "true"}}'
+    cmds:
+      - npm run build
+
+  dev:frontend:
+    summary: 启动前端 Vite 开发热更新服务
+    dir: frontend
+    deps:
+      - install:frontend:deps
+    env:
+      WAILS_VITE_PORT: '{{.VITE_PORT}}'
+    cmds:
+      - npm run dev
+
+  generate:icons:
+    summary: 从 build/appicon.png 生成各平台图标资源
+    cmds:
+      - wails3 generate icons -input build/appicon.png
+
+  update:build-assets:
+    summary: 根据 build/config.yml 刷新多平台构建资产
+    cmds:
+      - wails3 update build-assets -config ./build/config.yml

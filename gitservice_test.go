@@ -1,0 +1,574 @@
+package main
+
+import (
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"hash/fnv"
+	"reflect"
+)
+
+func TestGitServiceEndToEnd(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+
+	svc := NewGitService()
+	ver, err := svc.GetGitVersion()
+	if err != nil || ver == "" {
+		t.Fatalf("GetGitVersion failed: %v", err)
+	}
+
+	// 1. 测试初始化新仓库 (InitRepository)
+	repoDir := filepath.Join(t.TempDir(), "demo-repo")
+	info, err := svc.InitRepository(InitOptions{
+		Path:              repoDir,
+		DefaultBranch:     "main",
+		GitignoreTemplate: "go",
+		CreateReadme:      true,
+		InitialCommit:     false,
+		Group:             "自测分组",
+	})
+	if err != nil {
+		t.Fatalf("InitRepository failed: %v", err)
+	}
+	if info.Name != "demo-repo" {
+		t.Fatalf("unexpected repo name: %s", info.Name)
+	}
+
+	if err := svc.SetGitConfig(repoDir, "local", "user.name", "GitPulse Bot"); err != nil {
+		t.Fatalf("SetGitConfig user.name failed: %v", err)
+	}
+	if err := svc.SetGitConfig(repoDir, "local", "user.email", "bot.gitpulse.local"); err != nil {
+		t.Fatalf("SetGitConfig user.email failed: %v", err)
+	}
+
+	// 2. 测试状态读取、未提交角标统计、暂存与提交
+	st, err := svc.GetRepoStatus(repoDir)
+	if err != nil {
+		t.Fatalf("GetRepoStatus failed: %v", err)
+	}
+	if len(st.Untracked) < 2 {
+		t.Fatalf("expected untracked README.md & .gitignore, got %d", len(st.Untracked))
+	}
+
+	uDiff, err := svc.GetFileDiff(repoDir, "README.md", "untracked", false)
+	if err != nil || !uDiff.IsNew || len(uDiff.Hunks) == 0 {
+		t.Fatalf("GetFileDiff untracked failed: err=%v diff=%+v", err, uDiff)
+	}
+
+	if err := svc.StageAll(repoDir); err != nil {
+		t.Fatalf("StageAll failed: %v", err)
+	}
+	// 验证提交暂存前必须填写备注内容（空备注必须拦截报错）
+	if _, err := svc.Commit(repoDir, CommitOptions{Message: "   "}); err == nil {
+		t.Fatalf("expected Commit with empty remark message to fail")
+	}
+	if _, err := svc.Commit(repoDir, CommitOptions{Message: "feat: initial repository files"}); err != nil {
+		t.Fatalf("Commit failed: %v", err)
+	}
+
+	// 测试 StageTracked (git add -u) 与分支 UncommittedCount 角标
+	_ = os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("# Updated\n"), 0644)
+	_ = os.WriteFile(filepath.Join(repoDir, "untracked_note.txt"), []byte("draft\n"), 0644)
+
+	branchesDirty, err := svc.ListBranches(repoDir)
+	if err != nil || len(branchesDirty) == 0 {
+		t.Fatalf("ListBranches failed: %v", err)
+	}
+	if branchesDirty[0].UncommittedCount != 2 {
+		t.Fatalf("expected UncommittedCount=2 on main, got %d", branchesDirty[0].UncommittedCount)
+	}
+
+	if err := svc.StageTracked(repoDir); err != nil {
+		t.Fatalf("StageTracked failed: %v", err)
+	}
+	stAfterTracked, err := svc.GetRepoStatus(repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stAfterTracked.Staged) != 1 || len(stAfterTracked.Untracked) != 1 {
+		t.Fatalf("StageTracked should stage 1 modified file and leave 1 untracked, got staged=%d untracked=%d",
+			len(stAfterTracked.Staged), len(stAfterTracked.Untracked))
+	}
+	_ = svc.UnstageAll(repoDir)
+	_ = svc.DiscardFiles(repoDir, []string{"README.md"}, []string{"untracked_note.txt"})
+
+	// 3. 测试 Windows CRLF 文件的代码块 Hunk 暂存、取消暂存与丢弃
+	codeFile := filepath.Join(repoDir, "app.go")
+	if err := os.WriteFile(codeFile, []byte("package main\r\n\r\nfunc A() int {\r\n\treturn 1\r\n}\r\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.StageFiles(repoDir, []string{"app.go"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Commit(repoDir, CommitOptions{Message: "feat: add app.go"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(codeFile, []byte("package main\r\n\r\nfunc A() int {\r\n\treturn 42\r\n}\r\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	fDiff, err := svc.GetFileDiff(repoDir, "app.go", "unstaged", false)
+	if err != nil || len(fDiff.Hunks) != 1 {
+		t.Fatalf("expected 1 hunk on modified app.go, err=%v hunks=%d", err, len(fDiff.Hunks))
+	}
+	if err := svc.ApplyHunkPatch(repoDir, fDiff.Hunks[0].RawPatch, "stage"); err != nil {
+		t.Fatalf("ApplyHunkPatch stage on CRLF failed: %v", err)
+	}
+	stagedDiff, err := svc.GetFileDiff(repoDir, "app.go", "staged", false)
+	if err != nil || len(stagedDiff.Hunks) != 1 {
+		t.Fatalf("expected 1 staged hunk, err=%v", err)
+	}
+	if err := svc.ApplyHunkPatch(repoDir, stagedDiff.Hunks[0].RawPatch, "unstage"); err != nil {
+		t.Fatalf("ApplyHunkPatch unstage failed: %v", err)
+	}
+	if err := svc.ApplyHunkPatch(repoDir, fDiff.Hunks[0].RawPatch, "discard"); err != nil {
+		t.Fatalf("ApplyHunkPatch discard failed: %v", err)
+	}
+	_ = svc.DiscardFiles(repoDir, []string{"app.go"}, nil)
+
+	// 4. 测试分支创建、与当前对比 (CompareBranchWithCurrent)、合并与拓扑提交图谱
+	if err := svc.CreateBranch(repoDir, "feature/login", "HEAD", true); err != nil {
+		t.Fatalf("CreateBranch failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "login.go"), []byte("package main\nfunc Login() {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_ = svc.StageFiles(repoDir, []string{"login.go"})
+	if _, err := svc.Commit(repoDir, CommitOptions{Message: "feat: implement login"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.SwitchBranch(repoDir, "main", false); err != nil {
+		t.Fatalf("SwitchBranch failed: %v", err)
+	}
+
+	// 测试分支右键菜单：与当前对比
+	cmpRes, err := svc.CompareBranchWithCurrent(repoDir, "feature/login")
+	if err != nil {
+		t.Fatalf("CompareBranchWithCurrent failed: %v", err)
+	}
+	if cmpRes.AheadCount != 1 || len(cmpRes.Files) != 1 || cmpRes.Files[0].Path != "login.go" {
+		t.Fatalf("unexpected CompareBranchWithCurrent result: %+v", cmpRes)
+	}
+	cmpFileDiff, err := svc.GetBranchCompareFileDiff(repoDir, "feature/login", "login.go")
+	if err != nil || len(cmpFileDiff.Hunks) == 0 {
+		t.Fatalf("GetBranchCompareFileDiff failed: err=%v diff=%+v", err, cmpFileDiff)
+	}
+
+	// 测试创建拉取请求链接推导
+	if err := svc.AddRemote(repoDir, "github", "https://github.com/acme/demo-repo.git"); err != nil {
+		t.Fatalf("AddRemote failed: %v", err)
+	}
+	prInfo, err := svc.GetPullRequestInfo(repoDir, "feature/login", "main")
+	if err != nil || prInfo.Provider != "GitHub" || !strings.Contains(prInfo.CreateURL, "compare/main...feature%2Flogin") {
+		t.Fatalf("GetPullRequestInfo unexpected: err=%v info=%+v", err, prInfo)
+	}
+	_ = svc.RemoveRemote(repoDir, "github")
+
+	if _, err := svc.MergeBranch(repoDir, "feature/login", true, false, "Merge feature/login"); err != nil {
+		t.Fatalf("MergeBranch --no-ff failed: %v", err)
+	}
+
+	graph, err := svc.GetCommitGraph(repoDir, LogQueryOptions{AllRefs: true, MaxCount: 50})
+	if err != nil || len(graph) < 3 || !graph[0].IsMerge {
+		t.Fatalf("GetCommitGraph failed: err=%v count=%d", err, len(graph))
+	}
+
+	// 5. 测试储藏箱、标签、文件树、Blame 与时光机
+	_ = os.WriteFile(codeFile, []byte("package main\n// temp\n"), 0644)
+	if _, err := svc.SaveStash(repoDir, "wip test", true, false); err != nil {
+		t.Fatalf("SaveStash failed: %v", err)
+	}
+	stashes, err := svc.ListStashes(repoDir)
+	if err != nil || len(stashes) != 1 {
+		t.Fatalf("ListStashes expected 1, got %d (%v)", len(stashes), err)
+	}
+	if _, err := svc.PopStash(repoDir, stashes[0].Ref); err != nil {
+		t.Fatalf("PopStash failed: %v", err)
+	}
+	_ = svc.DiscardFiles(repoDir, []string{"app.go"}, nil)
+
+	if _, err := svc.CreateTag(repoDir, "v1.0.0", "HEAD", "Release v1.0.0", false); err != nil {
+		t.Fatalf("CreateTag failed: %v", err)
+	}
+	tags, err := svc.ListTags(repoDir)
+	if err != nil || len(tags) != 1 || tags[0].Name != "v1.0.0" {
+		t.Fatalf("ListTags failed: %v %+v", err, tags)
+	}
+}
+
+func TestBatchScanProgressEvents(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+
+	svc := NewGitService()
+
+	var mu sync.Mutex
+	events := make([]ScanProgressEvent, 0)
+	svc.testEventHook = func(eventName string, data any) {
+		if eventName == "git:scan-progress" {
+			if ev, ok := data.(ScanProgressEvent); ok {
+				mu.Lock()
+				events = append(events, ev)
+				mu.Unlock()
+			}
+		}
+	}
+
+	workspace := filepath.Join(t.TempDir(), "big-workspace")
+	const repoCount = 8
+	for i := 0; i < repoCount; i++ {
+		subDir := filepath.Join(workspace, "team", "service-"+string(rune('a'+i)))
+		if err := os.MkdirAll(subDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("git", "init", "-b", "main")
+		cmd.Dir = subDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git init failed: %v %s", err, string(out))
+		}
+	}
+
+	added, err := svc.ScanDirectoryForRepos(workspace, "团队服务")
+	if err != nil {
+		t.Fatalf("ScanDirectoryForRepos failed: %v", err)
+	}
+	if len(added) != repoCount {
+		t.Fatalf("expected %d imported repos, got %d", repoCount, len(added))
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) < repoCount+2 {
+		t.Fatalf("expected live progress events stream, got only %d events", len(events))
+	}
+	sawDiscovering := false
+	sawImporting := false
+	sawDone := false
+	for _, ev := range events {
+		switch ev.Phase {
+		case "discovering":
+			sawDiscovering = true
+		case "importing":
+			sawImporting = true
+		case "done":
+			sawDone = true
+		}
+	}
+	if !sawDiscovering || !sawImporting || !sawDone {
+		t.Fatalf("missing expected phases: discovering=%v importing=%v done=%v", sawDiscovering, sawImporting, sawDone)
+	}
+}
+
+func TestPrivateRemoteAuthPushPullClone(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+
+	execPathOut, err := exec.Command("git", "--exec-path").Output()
+	if err != nil {
+		t.Skip("git --exec-path unavailable")
+	}
+	httpBackendBin := filepath.Join(strings.TrimSpace(string(execPathOut)), "git-http-backend")
+	if _, statErr := os.Stat(httpBackendBin); statErr != nil {
+		t.Skip("git-http-backend binary not present")
+	}
+
+	gitRoot := t.TempDir()
+	bareRepo := filepath.Join(gitRoot, "private-repo.git")
+	if out, err := exec.Command("git", "init", "--bare", "--initial-branch=main", bareRepo).CombinedOutput(); err != nil {
+		t.Fatalf("init bare failed: %v %s", err, string(out))
+	}
+	if out, err := exec.Command("git", "-C", bareRepo, "config", "http.receivepack", "true").CombinedOutput(); err != nil {
+		t.Fatalf("enable receivepack failed: %v %s", err, string(out))
+	}
+
+	const expectedUser = "gitpulse-admin"
+	const expectedPass = "S3cr3t!Pass:Token#2026"
+
+	cgiHandler := &cgi.Handler{
+		Path: httpBackendBin,
+		Env: []string{
+			"GIT_PROJECT_ROOT=" + gitRoot,
+			"GIT_HTTP_EXPORT_ALL=1",
+		},
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, p, ok := r.BasicAuth()
+		if !ok || u != expectedUser || p != expectedPass {
+			w.Header().Set("WWW-Authenticate", `Basic realm="Private Git Server"`)
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		reqCopy := r.Clone(r.Context())
+		cgiHandler.Env = []string{
+			"GIT_PROJECT_ROOT=" + gitRoot,
+			"GIT_HTTP_EXPORT_ALL=1",
+			"REMOTE_USER=" + u,
+		}
+		cgiHandler.ServeHTTP(w, reqCopy)
+	}))
+	defer server.Close()
+
+	remoteURL := server.URL + "/private-repo.git"
+	svc := NewGitService()
+
+	localA := filepath.Join(t.TempDir(), "local-a")
+	_, err = svc.InitRepository(InitOptions{
+		Path:          localA,
+		DefaultBranch: "main",
+		CreateReadme:  true,
+		InitialCommit: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = svc.SetGitConfig(localA, "local", "user.name", "Alice")
+	_ = svc.SetGitConfig(localA, "local", "user.email", "alice.example.local")
+	_ = svc.StageAll(localA)
+	_, err = svc.Commit(localA, CommitOptions{Message: "feat: private initial commit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.AddRemote(localA, "origin", remoteURL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PushBranchTo(localA, "main", "origin", "main", true, false); err == nil {
+		t.Fatalf("expected push without credentials to fail against 401 server")
+	}
+
+	if err := svc.SaveRemoteAuth(localA, "origin", expectedUser, expectedPass); err != nil {
+		t.Fatalf("SaveRemoteAuth failed: %v", err)
+	}
+	remotes, err := svc.ListRemotes(localA)
+	if err != nil || len(remotes) != 1 || remotes[0].Username != expectedUser || !remotes[0].HasPassword {
+		t.Fatalf("ListRemotes auth metadata mismatch: %+v", remotes)
+	}
+
+	testMsg, err := svc.TestRemoteAuth(localA, "origin", "", "")
+	if err != nil || !strings.Contains(testMsg, "成功") {
+		t.Fatalf("TestRemoteAuth failed: err=%v msg=%s", err, testMsg)
+	}
+
+	if _, err := svc.PushBranchTo(localA, "main", "origin", "main", true, false); err != nil {
+		t.Fatalf("PushBranchTo with saved credentials failed: %v", err)
+	}
+
+	for _, entry := range svc.GetCommandLogs() {
+		if strings.Contains(entry.Command, expectedPass) || strings.Contains(entry.Output, expectedPass) {
+			t.Fatalf("SECURITY LEAK: password exposed in command log: %+v", entry)
+		}
+	}
+
+	localB := filepath.Join(t.TempDir(), "local-b")
+	clonedInfo, err := svc.CloneRepository(CloneOptions{
+		URL:       remoteURL,
+		TargetDir: localB,
+		Username:  expectedUser,
+		Password:  expectedPass,
+	})
+	if err != nil || clonedInfo == nil {
+		t.Fatalf("CloneRepository private repo failed: %v", err)
+	}
+	_ = svc.SetGitConfig(localB, "local", "user.name", "Bob")
+	_ = svc.SetGitConfig(localB, "local", "user.email", "bob.example.local")
+	_ = os.WriteFile(filepath.Join(localB, "collab.txt"), []byte("from bob\n"), 0644)
+	_ = svc.StageAll(localB)
+	if _, err := svc.Commit(localB, CommitOptions{Message: "feat: bob update"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Push(localB, PushOptions{}); err != nil {
+		t.Fatalf("Push from cloned private repo failed: %v", err)
+	}
+
+	if _, err := svc.FetchBranch(localA, "main"); err != nil {
+		t.Fatalf("FetchBranch failed: %v", err)
+	}
+	if _, err := svc.PullTrackedBranch(localA, "main", false); err != nil {
+		t.Fatalf("PullTrackedBranch failed: %v", err)
+	}
+	pulledBytes, err := os.ReadFile(filepath.Join(localA, "collab.txt"))
+	if err != nil || strings.TrimSpace(string(pulledBytes)) != "from bob" {
+		t.Fatalf("expected collab.txt after PullTrackedBranch, err=%v content=%q", err, string(pulledBytes))
+	}
+}
+
+func TestBindingsParityIgnoreScopesAndLargeBatch(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+
+	svc := NewGitService()
+
+	// 1. 校验 frontend/bindings/gitpulse/gitservice.js 中全部 104 个绑定 ID 与 Go 反射方法表 + FNV-1a 哈希 100% 匹配
+	ptrType := reflect.TypeOf(svc)
+	namedType := ptrType.Elem()
+	pkgPath := namedType.PkgPath()
+	if pkgPath != "main" {
+		pkgPath = "main" // go build 主程序运行时 package main 的 PkgPath 恒为 "main"
+	}
+	typeName := namedType.Name()
+	runtimeByID := make(map[uint32]string)
+	for i := 0; i < ptrType.NumMethod(); i++ {
+		mName := ptrType.Method(i).Name
+		fqn := pkgPath + "." + typeName + "." + mName
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(fqn))
+		runtimeByID[h.Sum32()] = mName
+	}
+
+	jsBytes, err := os.ReadFile(filepath.Join("frontend", "bindings", "gitpulse", "gitservice.js"))
+	if err != nil {
+		t.Fatalf("failed to read generated gitservice.js: %v", err)
+	}
+	reFunc := regexp.MustCompile(`export function (\w+)\([^)]*\)\s*\{\s*return \$Call\.ByID\((\d+)`)
+	matches := reFunc.FindAllStringSubmatch(string(jsBytes), -1)
+	if len(matches) < 100 {
+		t.Fatalf("expected >= 100 bound methods in gitservice.js, got %d", len(matches))
+	}
+	foundScopedIgnore := false
+	for _, m := range matches {
+		fnName := m[1]
+		idVal, parseErr := strconv.ParseUint(m[2], 10, 32)
+		if parseErr != nil {
+			t.Fatalf("invalid method ID %s for %s: %v", m[2], fnName, parseErr)
+		}
+		gotName, ok := runtimeByID[uint32(idVal)]
+		if !ok {
+			t.Fatalf("MISSING WAILS BOUND METHOD: %s (id=%d) is nil in runtime bindings!", fnName, idVal)
+		}
+		if gotName != fnName {
+			t.Fatalf("method ID mismatch: id=%d expected %s, got %s", idVal, fnName, gotName)
+		}
+		if fnName == "AppendIgnoreRuleScoped" && uint32(idVal) == 2961250513 {
+			foundScopedIgnore = true
+		}
+	}
+	if !foundScopedIgnore {
+		t.Fatalf("AppendIgnoreRuleScoped (2961250513) not verified in gitservice.js")
+	}
+
+	// 2. 验证目录检测、三级作用域忽略规则（repo / exclude / global）及批量文件操作
+	repoDir := filepath.Join(t.TempDir(), "mygame")
+	if _, err := svc.InitRepository(InitOptions{
+		Path:          repoDir,
+		DefaultBranch: "main",
+		CreateReadme:  true,
+		InitialCommit: true,
+	}); err != nil {
+		t.Fatalf("InitRepository failed: %v", err)
+	}
+
+	// 复现 city-of-ascent/node_modules/.bin/browserslist.CMD 场景
+	nmBin := filepath.Join(repoDir, "city-of-ascent", "node_modules", ".bin")
+	srcDir := filepath.Join(repoDir, "city-of-ascent", "src")
+	if err := os.MkdirAll(nmBin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(srcDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(nmBin, "browserslist.CMD"), []byte("@ECHO OFF\r\n"), 0644)
+	_ = os.WriteFile(filepath.Join(srcDir, "main.ts"), []byte("export const x = 1;\n"), 0644)
+	_ = os.WriteFile(filepath.Join(repoDir, "local_cache.tmp"), []byte("cache"), 0644)
+	_ = os.WriteFile(filepath.Join(repoDir, "editor_backup.bak"), []byte("bak"), 0644)
+
+	// 创建嵌套 Git 子仓库验证 IsDir 识别与目录 Diff 摘要
+	nestedRepo := filepath.Join(repoDir, "nested-subrepo")
+	_ = os.MkdirAll(nestedRepo, 0755)
+	_ = exec.Command("git", "-C", nestedRepo, "init", "-b", "main").Run()
+	_ = os.WriteFile(filepath.Join(nestedRepo, "hello.txt"), []byte("sub\n"), 0644)
+	_ = exec.Command("git", "-C", nestedRepo, "add", ".").Run()
+	_ = exec.Command("git", "-C", nestedRepo, "-c", "user.name=Bot", "-c", "user.email=b@e.c", "commit", "-m", "init sub").Run()
+
+	stBefore, err := svc.GetRepoStatus(repoDir)
+	if err != nil {
+		t.Fatalf("GetRepoStatus failed: %v", err)
+	}
+	foundNestedDir := false
+	foundNodeModulesFile := false
+	for _, u := range stBefore.Untracked {
+		if u.Path == "nested-subrepo" && u.IsDir {
+			foundNestedDir = true
+		}
+		if strings.HasPrefix(u.Path, "city-of-ascent/node_modules/") {
+			foundNodeModulesFile = true
+		}
+	}
+	if !foundNestedDir {
+		t.Fatalf("expected nested-subrepo to be detected with IsDir=true, untracked=%+v", stBefore.Untracked)
+	}
+	if !foundNodeModulesFile {
+		t.Fatalf("expected node_modules file before ignore")
+	}
+
+	dirDiff, err := svc.GetFileDiff(repoDir, "nested-subrepo", "untracked", false)
+	if err != nil || !dirDiff.IsDirectory || !strings.Contains(dirDiff.DirectorySummary, "nested-subrepo") {
+		t.Fatalf("GetFileDiff on directory failed: err=%v diff=%+v", err, dirDiff)
+	}
+
+	// 测试 repo (.gitignore) 忽略目录
+	if err := svc.AppendIgnoreRuleScoped(repoDir, "city-of-ascent/node_modules/", "repo"); err != nil {
+		t.Fatalf("AppendIgnoreRuleScoped(repo) failed: %v", err)
+	}
+	// 测试 exclude (.git/info/exclude) 忽略
+	if err := svc.AppendIgnoreRuleScoped(repoDir, "*.tmp", "exclude"); err != nil {
+		t.Fatalf("AppendIgnoreRuleScoped(exclude) failed: %v", err)
+	}
+	// 测试 global (全局忽略列表)
+	if err := svc.AppendIgnoreRuleScoped(repoDir, "*.bak", "global"); err != nil {
+		t.Fatalf("AppendIgnoreRuleScoped(global) failed: %v", err)
+	}
+
+	stAfterIgnore, err := svc.GetRepoStatus(repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range stAfterIgnore.Untracked {
+		if strings.Contains(u.Path, "node_modules") || strings.HasSuffix(u.Path, ".tmp") || strings.HasSuffix(u.Path, ".bak") {
+			t.Fatalf("expected %s to be ignored, but still present in untracked", u.Path)
+		}
+	}
+
+	// 3. 测试超过单批上限（210 个文件）的分批 StageFiles / UnstageFiles / StopTrackingPaths / RemovePaths
+	var batchRelPaths []string
+	batchDir := filepath.Join(repoDir, "bulk")
+	_ = os.MkdirAll(batchDir, 0755)
+	for i := 0; i < 210; i++ {
+		name := "file_" + strconv.Itoa(i) + ".txt"
+		_ = os.WriteFile(filepath.Join(batchDir, name), []byte("data\n"), 0644)
+		batchRelPaths = append(batchRelPaths, "bulk/"+name)
+	}
+	if err := svc.StageFiles(repoDir, batchRelPaths); err != nil {
+		t.Fatalf("chunked StageFiles(210) failed: %v", err)
+	}
+	if err := svc.UnstageFiles(repoDir, batchRelPaths); err != nil {
+		t.Fatalf("chunked UnstageFiles(210) failed: %v", err)
+	}
+	if err := svc.StageFiles(repoDir, batchRelPaths[:5]); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.StopTrackingPaths(repoDir, batchRelPaths[:5]); err != nil {
+		t.Fatalf("StopTrackingPaths failed: %v", err)
+	}
+	if err := svc.RemovePaths(repoDir, batchRelPaths); err != nil {
+		t.Fatalf("chunked RemovePaths(210) failed: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(batchDir, "file_0.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("expected bulk/file_0.txt to be removed from disk")
+	}
+}

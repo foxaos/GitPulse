@@ -1,0 +1,50 @@
+version: '3'
+
+includes:
+  common: ../Taskfile.yml
+
+vars:
+  APP_NAME: '{{.APP_NAME | default "GitPulse"}}'
+  BIN_DIR: '{{.BIN_DIR | default "bin"}}'
+
+tasks:
+  build:
+    summary: 构建 Windows 原生可执行文件 (.exe)
+    cmds:
+      - task: common:generate:bindings
+      - task: common:build:frontend
+        vars:
+          PRODUCTION: '{{if eq .DEV "true"}}false{{else}}true{{end}}'
+      - task: generate:syso
+      - go build -buildvcs=false {{if ne .DEV "true"}}-tags "production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}}" -trimpath -ldflags="-w -s -H windowsgui"{{else}}{{if .EXTRA_TAGS}}-tags "{{.EXTRA_TAGS}}" {{end}}-gcflags=all="-l"{{end}} -o "{{.BIN_DIR}}/{{.APP_NAME}}.exe" .
+      - cmd: powershell Remove-item *.syso
+        platforms: [windows]
+      - cmd: rm -f *.syso
+        platforms: [linux, darwin]
+    env:
+      GOOS: windows
+      CGO_ENABLED: 0
+      GOARCH: '{{.ARCH | default "amd64"}}'
+
+  generate:syso:
+    summary: 从 build/windows/icon.ico 生成内嵌应用 LOGO 的 Windows .syso 资源
+    dir: build
+    cmds:
+      - wails3 generate syso -arch {{.ARCH}} -icon windows/icon.ico -manifest windows/manifest.xml -out ../wails_windows_{{.ARCH}}.syso
+    vars:
+      ARCH: '{{.ARCH | default "amd64"}}'
+
+  package:
+    summary: 构建生产版 Windows 可执行程序
+    cmds:
+      - task: build
+        vars:
+          DEV: "false"
+          APP_NAME: '{{.APP_NAME}}'
+          BIN_DIR: '{{.BIN_DIR}}'
+          EXTRA_TAGS: '{{.EXTRA_TAGS}}'
+
+  run:
+    summary: 运行 Windows 可执行程序
+    cmds:
+      - '{{.BIN_DIR}}/{{.APP_NAME}}.exe'

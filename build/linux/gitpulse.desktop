@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=GitPulse
+Comment=Visual Multi-Repository Git Desktop Client
+Exec=GitPulse
+Icon=gitpulse
+Terminal=false
+Type=Application
+Categories=Development;RevisionControl;
+StartupWMClass=GitPulse

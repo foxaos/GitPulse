@@ -1,0 +1,569 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  GitBranch,
+  RefreshCw,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Archive,
+  Plus,
+  Command,
+  Sun,
+  Moon,
+  X,
+  GitCommitHorizontal,
+  Network,
+  FolderTree,
+  Tags,
+  Wrench,
+  PanelLeftClose,
+  PanelLeftOpen,
+  FilePlus2,
+  ChevronDown,
+  Globe,
+  RotateCcw,
+  Check,
+  Languages,
+} from "lucide-react";
+import type { BranchInfo, MainTabKey, RemoteInfo, RepoInfo, RepoStatus } from "../types/git";
+import { useI18n } from "../i18n";
+
+interface TopToolbarProps {
+  openRepos: RepoInfo[];
+  activeRepo: RepoInfo | null;
+  status: RepoStatus | null;
+  branches: BranchInfo[];
+  remotes: RemoteInfo[];
+  activeTab: MainTabKey;
+  pullRebase: boolean;
+  showBranchPanel: boolean;
+  theme: "dark" | "light";
+  busy: boolean;
+  onSelectOpenTab: (repo: RepoInfo) => void;
+  onCloseOpenTab: (repoId: string) => void;
+  onSwitchTab: (tab: MainTabKey) => void;
+  onToggleBranchPanel: () => void;
+  onQuickSwitchBranch: (branchName: string) => void;
+  onOpenNewBranch: () => void;
+  onFetch: () => void;
+  onPull: () => void;
+  onTogglePullRebase: () => void;
+  onOpenStageModal: () => void;
+  onStageAll: () => void;
+  onStageTracked: () => void;
+  onUnstageAll: () => void;
+  onPush: () => void;
+  onOpenRemoteConfig: () => void;
+  onOpenStashModal: () => void;
+  onRefresh: () => void;
+  onOpenCommandPalette: () => void;
+  onToggleTheme: () => void;
+}
+
+export const TopToolbar: React.FC<TopToolbarProps> = ({
+  openRepos,
+  activeRepo,
+  status,
+  branches,
+  remotes,
+  activeTab,
+  pullRebase,
+  showBranchPanel,
+  theme,
+  busy,
+  onSelectOpenTab,
+  onCloseOpenTab,
+  onSwitchTab,
+  onToggleBranchPanel,
+  onQuickSwitchBranch,
+  onOpenNewBranch,
+  onFetch,
+  onPull,
+  onTogglePullRebase,
+  onOpenStageModal,
+  onStageAll,
+  onStageTracked,
+  onUnstageAll,
+  onPush,
+  onOpenRemoteConfig,
+  onOpenStashModal,
+  onRefresh,
+  onOpenCommandPalette,
+  onToggleTheme,
+}) => {
+  const { lang, toggleLang, tr } = useI18n();
+  const [stageMenuOpen, setStageMenuOpen] = useState(false);
+  const stageMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!stageMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (stageMenuRef.current && !stageMenuRef.current.contains(e.target as Node)) {
+        setStageMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onDocClick);
+    return () => window.removeEventListener("mousedown", onDocClick);
+  }, [stageMenuOpen]);
+
+  const localBranches = branches.filter((b) => !b.isRemote);
+  const stagedCount = status ? status.staged.length : 0;
+  const unstagedCount = status ? status.unstaged.length + status.untracked.length : 0;
+  const totalChanges = status
+    ? status.staged.length +
+      status.unstaged.length +
+      status.untracked.length +
+      status.conflicted.length
+    : 0;
+
+  return (
+    <header className="top-header">
+      {/* 已打开的多仓库快速标签页 */}
+      {openRepos.length > 0 && (
+        <div className="open-repo-tabs">
+          {openRepos.map((r) => {
+            const isActive = activeRepo?.id === r.id;
+            return (
+              <div
+                key={r.id}
+                className={`repo-tab ${isActive ? "active" : ""}`}
+                onClick={() => onSelectOpenTab(r)}
+              >
+                <span className="truncate">{r.name}</span>
+                {r.changedCount > 0 && (
+                  <span className="badge badge-purple">±{r.changedCount}</span>
+                )}
+                <button
+                  className="btn-ghost"
+                  style={{ padding: 1, borderRadius: 4 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCloseOpenTab(r.id);
+                  }}
+                  title={tr("关闭此标签页", "Close tab")}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 第一行：左侧分支切换与新分支，右侧（靠右对齐）中英文切换、刷新、明亮/暗黑主题切换 */}
+      <div className="toolbar-row-top">
+        <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+          <button
+            className="btn"
+            onClick={onToggleBranchPanel}
+            title={
+              showBranchPanel
+                ? tr("收起分支/引用树侧栏", "Collapse branch sidebar")
+                : tr("展开分支/引用树侧栏", "Expand branch sidebar")
+            }
+          >
+            {showBranchPanel ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+          </button>
+
+          {activeRepo && status && (
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <GitBranch size={14} color="var(--accent)" />
+              <select
+                value={status.detached ? "" : status.currentBranch}
+                onChange={(e) => {
+                  if (e.target.value) onQuickSwitchBranch(e.target.value);
+                }}
+                disabled={busy}
+                style={{ fontWeight: 600, minWidth: 145 }}
+                title={tr("快速切换本地分支", "Quick switch local branch")}
+              >
+                {status.detached && (
+                  <option value="">
+                    {status.currentBranch} ({tr("游离状态", "Detached")})
+                  </option>
+                )}
+                {localBranches.map((b) => (
+                  <option key={b.fullName} value={b.name}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                className="btn"
+                onClick={onOpenNewBranch}
+                disabled={busy}
+                title={tr("基于当前 HEAD 新建分支", "Create branch from HEAD")}
+              >
+                <Plus size={13} /> {tr("新分支", "New Branch")}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* 右侧靠右对齐：中英切换、刷新、明亮/暗黑主题切换 */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            marginLeft: "auto",
+          }}
+        >
+          <button
+            className="btn"
+            onClick={toggleLang}
+            title={tr(
+              "切换界面语言为英文 (Switch to English)",
+              "切换界面语言为中文 (Switch to Chinese)"
+            )}
+            style={{ padding: "0 10px", fontWeight: 600 }}
+          >
+            <Languages size={14} color="var(--accent)" />
+            <span>{lang === "zh" ? "中文 / EN" : "EN / 中文"}</span>
+          </button>
+
+          {activeRepo && (
+            <button
+              className="btn-ghost"
+              onClick={onRefresh}
+              disabled={busy}
+              title={tr("刷新当前仓库视图", "Refresh repository status")}
+            >
+              <RefreshCw size={14} className={busy ? "spin" : ""} />
+            </button>
+          )}
+
+          <button
+            className="btn-ghost"
+            onClick={onToggleTheme}
+            title={
+              theme === "dark"
+                ? tr("切换为明亮主题", "Switch to Light Theme")
+                : tr("切换为暗黑主题", "Switch to Dark Theme")
+            }
+          >
+            {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
+        </div>
+      </div>
+
+      {/* 第二行：命令面板 + 紧随其后的「抓取 → 拉取 → 暂存(等高组合按钮) → 推送 → 储藏 → 远程源」 */}
+      <div className="toolbar-row-actions">
+        <button
+          className="btn"
+          onClick={onOpenCommandPalette}
+          title={tr(
+            "打开全局命令面板与自定义 Git 命令直通车 (Ctrl/Cmd + K)",
+            "Open Global Command Palette & Custom Git Runner (Ctrl/Cmd + K)"
+          )}
+        >
+          <Command size={13} color="var(--accent)" />
+          <span>{tr("命令面板", "Commands")}</span>
+          <span className="badge badge-neutral mono">⌘K</span>
+        </button>
+
+        {activeRepo && status && (
+          <>
+            <div
+              style={{
+                width: 1,
+                height: 18,
+                background: "var(--border-subtle)",
+                margin: "0 2px",
+              }}
+            />
+
+            <button
+              className="btn"
+              onClick={onFetch}
+              disabled={busy}
+              title={tr(
+                "抓取所有远程分支与标签并清理过期引用 (git fetch --all --prune --tags)",
+                "Fetch all remotes and prune stale refs (git fetch --all --prune --tags)"
+              )}
+            >
+              <RefreshCw size={13} className={busy ? "spin" : ""} />{" "}
+              {tr("抓取 Fetch", "Fetch")}
+            </button>
+
+            <div className="toolbar-split-group">
+              <button
+                className="btn"
+                onClick={onPull}
+                disabled={busy}
+                title={
+                  pullRebase
+                    ? tr(
+                        "变基模式拉取并自动暂存未提交修改 (git pull --rebase --autostash)",
+                        "Pull with rebase & autostash (git pull --rebase --autostash)"
+                      )
+                    : tr(
+                        "合并模式拉取并自动暂存未提交修改 (git pull --autostash)",
+                        "Pull with merge & autostash (git pull --autostash)"
+                      )
+                }
+              >
+                <ArrowDownToLine size={13} color="var(--accent)" />
+                {tr("拉取 Pull", "Pull")}
+                {status.behind > 0 && (
+                  <span className="badge badge-warning">↓{status.behind}</span>
+                )}
+              </button>
+              <button
+                className="btn"
+                style={{
+                  borderLeft: "none",
+                  padding: "0 8px",
+                  fontSize: 11.5,
+                  color: pullRebase ? "var(--accent)" : "var(--text-secondary)",
+                }}
+                onClick={onTogglePullRebase}
+                title={tr(
+                  "点击切换拉取策略：普通合并 (Merge) 或 线性变基 (Rebase)",
+                  "Toggle pull strategy: Merge or Rebase"
+                )}
+              >
+                {pullRebase ? tr("变基", "Rebase") : tr("合并", "Merge")}
+              </button>
+            </div>
+
+            {/* 等高对齐的暂存组合按钮（主按钮与下拉箭头严格同高 30px） */}
+            <div ref={stageMenuRef} className="toolbar-split-group">
+              <button
+                className="btn-success"
+                onClick={onOpenStageModal}
+                disabled={busy}
+                title={tr(
+                  "打开暂存与提交窗口（选择暂存文件、查看修改对比、支持区块/行/行块暂存与丢弃及必填备注提交）",
+                  "Open Stage & Commit dialog (select files, stage/discard hunks & lines, commit with required message)"
+                )}
+              >
+                <FilePlus2 size={13} />
+                {tr("暂存 Stage", "Stage")}
+                {unstagedCount > 0 ? (
+                  <span
+                    className="badge"
+                    style={{ background: "rgba(22,163,74,0.22)", color: "inherit" }}
+                  >
+                    +{unstagedCount}
+                  </span>
+                ) : stagedCount > 0 ? (
+                  <span
+                    className="badge"
+                    style={{ background: "rgba(22,163,74,0.22)", color: "inherit" }}
+                  >
+                    <Check size={10} /> {stagedCount}
+                  </span>
+                ) : null}
+              </button>
+              <button
+                className="btn-success"
+                style={{
+                  borderLeft: "1px solid rgba(34, 197, 94, 0.32)",
+                  padding: "0 8px",
+                }}
+                disabled={busy}
+                onClick={() => setStageMenuOpen((o) => !o)}
+                title={tr("更多暂存与取消暂存快捷命令", "More stage / unstage options")}
+              >
+                <ChevronDown size={13} />
+              </button>
+
+              {stageMenuOpen && (
+                <div
+                  className="context-menu"
+                  style={{
+                    position: "absolute",
+                    top: "calc(100% + 5px)",
+                    left: 0,
+                    minWidth: 265,
+                  }}
+                >
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setStageMenuOpen(false);
+                      onOpenStageModal();
+                    }}
+                  >
+                    <span>{tr("打开暂存与提交窗口...", "Open Stage & Commit Dialog...")}</span>
+                    <span className="badge badge-accent">{tr("推荐", "Dialog")}</span>
+                  </button>
+                  <div className="context-menu-sep" />
+                  <button
+                    className="context-menu-item"
+                    disabled={unstagedCount === 0}
+                    onClick={() => {
+                      setStageMenuOpen(false);
+                      onStageAll();
+                    }}
+                  >
+                    <span>
+                      {tr(
+                        "一键暂存全部修改与新文件 (git add -A)",
+                        "Stage All Changes (git add -A)"
+                      )}
+                    </span>
+                    <span className="badge badge-success">{unstagedCount}</span>
+                  </button>
+                  <button
+                    className="context-menu-item"
+                    disabled={status.unstaged.length === 0}
+                    onClick={() => {
+                      setStageMenuOpen(false);
+                      onStageTracked();
+                    }}
+                  >
+                    <span>
+                      {tr(
+                        "仅暂存已跟踪文件 (git add -u)",
+                        "Stage Tracked Only (git add -u)"
+                      )}
+                    </span>
+                    <span className="badge badge-neutral">{status.unstaged.length}</span>
+                  </button>
+                  <div className="context-menu-sep" />
+                  <button
+                    className="context-menu-item"
+                    disabled={stagedCount === 0}
+                    onClick={() => {
+                      setStageMenuOpen(false);
+                      onUnstageAll();
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <RotateCcw size={12} />{" "}
+                      {tr("全部取消暂存 (git reset)", "Unstage All (git reset)")}
+                    </span>
+                    <span className="badge badge-warning">{stagedCount}</span>
+                  </button>
+                  <div className="context-menu-sep" />
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setStageMenuOpen(false);
+                      onSwitchTab("changes");
+                    }}
+                  >
+                    <span>
+                      {tr("前往工作区查看变更详情", "Go to Working Tree Changes")}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              className="btn-primary"
+              onClick={onPush}
+              disabled={busy}
+              title={tr(
+                "推送当前分支到远程仓库（新分支将自动绑定上游 -u）",
+                "Push current branch to remote (auto-sets upstream -u for new branches)"
+              )}
+            >
+              <ArrowUpFromLine size={13} />
+              {tr("推送 Push", "Push")}
+              {status.ahead > 0 && (
+                <span
+                  className="badge"
+                  style={{ background: "rgba(255,255,255,0.22)", color: "#fff" }}
+                >
+                  ↑{status.ahead}
+                </span>
+              )}
+            </button>
+
+            <button
+              className="btn"
+              onClick={onOpenStashModal}
+              disabled={busy}
+              title={tr("管理工作区储藏箱 (git stash)", "Manage Git Stashes")}
+            >
+              <Archive size={13} color="var(--purple)" />{" "}
+              {tr("储藏 Stash", "Stash")}
+              {status.stashCount > 0 && (
+                <span className="badge badge-neutral">{status.stashCount}</span>
+              )}
+            </button>
+
+            <button
+              className="btn"
+              onClick={onOpenRemoteConfig}
+              disabled={busy}
+              title={tr(
+                "配置远程仓库源地址及私有库账号密码 (git remote)",
+                "Configure Remote URLs & Credentials (git remote)"
+              )}
+            >
+              <Globe size={13} color="var(--accent)" />{" "}
+              {tr("远程源", "Remotes")}
+              {remotes.length > 0 && (
+                <span className="badge badge-neutral">{remotes.length}</span>
+              )}
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* 第三行：五大核心图形化工作区模块导航 */}
+      {activeRepo && (
+        <nav
+          className="nav-subtabs"
+          style={{
+            borderTop: "1px solid var(--border-subtle)",
+            paddingTop: 5,
+          }}
+        >
+          <button
+            className={`nav-pill ${activeTab === "changes" ? "active" : ""}`}
+            onClick={() => onSwitchTab("changes")}
+          >
+            <GitCommitHorizontal size={14} />
+            {tr("工作区与提交", "Changes & Commit")}
+            {totalChanges > 0 && (
+              <span className="badge badge-purple">{totalChanges}</span>
+            )}
+          </button>
+
+          <button
+            className={`nav-pill ${activeTab === "graph" ? "active" : ""}`}
+            onClick={() => onSwitchTab("graph")}
+          >
+            <Network size={14} />
+            {tr("Git 提交拓扑树", "Commit Graph")}
+          </button>
+
+          <button
+            className={`nav-pill ${activeTab === "files" ? "active" : ""}`}
+            onClick={() => onSwitchTab("files")}
+          >
+            <FolderTree size={14} />
+            {tr("文件树与 Blame 溯源", "Files & Blame")}
+          </button>
+
+          <button
+            className={`nav-pill ${activeTab === "stash-tags" ? "active" : ""}`}
+            onClick={() => onSwitchTab("stash-tags")}
+          >
+            <Tags size={14} />
+            {tr("储藏箱与标签发布", "Stashes & Tags")}
+            {status && status.stashCount > 0 && (
+              <span className="badge badge-neutral">{status.stashCount}</span>
+            )}
+          </button>
+
+          <button
+            className={`nav-pill ${activeTab === "toolbox" ? "active" : ""}`}
+            onClick={() => onSwitchTab("toolbox")}
+          >
+            <Wrench size={14} />
+            {tr(
+              "高级工具箱 (时光机 / 工作树 / 子模块 / 二分排错 / 配置)",
+              "Toolbox (Reflog / Worktrees / Submodules / Bisect / Settings)"
+            )}
+          </button>
+        </nav>
+      )}
+    </header>
+  );
+};
