@@ -14,11 +14,14 @@ import type {
   GitConfigItem,
   InitOptions,
   LogQueryOptions,
+  MultiPushResult,
   PullOptions,
   PullRequestInfo,
   PushOptions,
   ReflogEntry,
+  RemoteBindInput,
   RemoteInfo,
+  RemotePushDetail,
   RepoInfo,
   RepoStatus,
   RepoTreeEntry,
@@ -219,6 +222,77 @@ export const gitApi = {
       forceWithLease
     ),
 
+  pushToMultipleRemotes: (
+    repoPath: string,
+    remotes: string[],
+    localBranch: string,
+    remoteBranch: string,
+    forceWithLease: boolean,
+    pushTags: boolean
+  ): Promise<MultiPushResult> =>
+    callWithFallback(
+      "PushToMultipleRemotes",
+      [repoPath, remotes, localBranch, remoteBranch, forceWithLease, pushTags],
+      async () => {
+        const all = (await rawSvc.ListRemotes(repoPath)) as RemoteInfo[];
+        const targets =
+          remotes.length > 0
+            ? all.filter((r) => remotes.includes(r.name))
+            : all.filter((r) => r.syncPush !== false);
+        const results: RemotePushDetail[] = [];
+        let succeeded = 0;
+        let failed = 0;
+        for (const r of targets) {
+          const t0 = Date.now();
+          try {
+            const out = await rawSvc.Push(repoPath, {
+              remote: r.name,
+              branch: remoteBranch ? `${localBranch}:${remoteBranch}` : localBranch,
+              setUpstream: false,
+              forceWithLease,
+              pushTags,
+              skipTags: !pushTags,
+              singleRemote: true,
+            });
+            succeeded++;
+            results.push({
+              remote: r.name,
+              platform: r.platform || "Git",
+              pushUrl: r.pushUrl || r.fetchUrl,
+              localBranch,
+              remoteBranch: remoteBranch || localBranch,
+              success: true,
+              output: out || "",
+              durationMs: Date.now() - t0,
+            });
+          } catch (err) {
+            failed++;
+            const msg = extractErrorMessage(err);
+            results.push({
+              remote: r.name,
+              platform: r.platform || "Git",
+              pushUrl: r.pushUrl || r.fetchUrl,
+              localBranch,
+              remoteBranch: remoteBranch || localBranch,
+              success: false,
+              output: "",
+              error: msg,
+              nonFastForward: msg.includes("NON_FAST_FORWARD") || msg.toLowerCase().includes("non-fast-forward"),
+              durationMs: Date.now() - t0,
+            });
+          }
+        }
+        return {
+          localBranch,
+          total: results.length,
+          succeeded,
+          failed,
+          summary: `同步推送完成 (成功 ${succeeded} / 失败 ${failed})`,
+          results,
+        };
+      }
+    ),
+
   listBranches: (repoPath: string): Promise<BranchInfo[]> => rawSvc.ListBranches(repoPath),
   createBranch: (
     repoPath: string,
@@ -330,6 +404,95 @@ export const gitApi = {
     password: string
   ): Promise<void> =>
     rawSvc.AddRemoteWithAuth(repoPath, name, remoteUrl, username, password),
+  addRemoteWithOptions: (
+    repoPath: string,
+    name: string,
+    remoteUrl: string,
+    username: string,
+    password: string,
+    syncPush: boolean
+  ): Promise<RemoteInfo[]> =>
+    callWithFallback(
+      "AddRemoteWithOptions",
+      [repoPath, name, remoteUrl, username, password, syncPush],
+      async () => {
+        await rawSvc.AddRemoteWithAuth(repoPath, name, remoteUrl, username, password);
+        return rawSvc.ListRemotes(repoPath);
+      }
+    ),
+  batchAddRemotes: (
+    repoPath: string,
+    items: RemoteBindInput[]
+  ): Promise<RemoteInfo[]> =>
+    callWithFallback("BatchAddRemotes", [repoPath, items], async () => {
+      for (const it of items) {
+        if (it.name.trim() && it.url.trim()) {
+          await rawSvc.AddRemoteWithAuth(
+            repoPath,
+            it.name.trim(),
+            it.url.trim(),
+            it.username,
+            it.password
+          );
+        }
+      }
+      return rawSvc.ListRemotes(repoPath);
+    }),
+  getBoundPushRemotes: (repoPath: string): Promise<string[]> =>
+    callWithFallback("GetBoundPushRemotes", [repoPath], async () => {
+      const list = (await rawSvc.ListRemotes(repoPath)) as RemoteInfo[];
+      return list.filter((r) => r.syncPush !== false).map((r) => r.name);
+    }),
+  setRemoteSyncPush: (
+    repoPath: string,
+    remoteName: string,
+    enabled: boolean
+  ): Promise<RemoteInfo[]> =>
+    callWithFallback("SetRemoteSyncPush", [repoPath, remoteName, enabled], async () =>
+      rawSvc.ListRemotes(repoPath)
+    ),
+  setBoundPushRemotes: (
+    repoPath: string,
+    remoteNames: string[]
+  ): Promise<RemoteInfo[]> =>
+    callWithFallback("SetBoundPushRemotes", [repoPath, remoteNames], async () =>
+      rawSvc.ListRemotes(repoPath)
+    ),
+  testBoundRemotes: (repoPath: string): Promise<RemotePushDetail[]> =>
+    callWithFallback("TestBoundRemotes", [repoPath], async () => {
+      const list = (await rawSvc.ListRemotes(repoPath)) as RemoteInfo[];
+      const bound = list.filter((r) => r.syncPush !== false);
+      const out: RemotePushDetail[] = [];
+      for (const r of bound) {
+        const t0 = Date.now();
+        try {
+          const msg = await rawSvc.TestRemoteAuth(repoPath, r.name, "", "");
+          out.push({
+            remote: r.name,
+            platform: r.platform || "Git",
+            pushUrl: r.pushUrl || r.fetchUrl,
+            localBranch: "",
+            remoteBranch: "",
+            success: true,
+            output: msg,
+            durationMs: Date.now() - t0,
+          });
+        } catch (err) {
+          out.push({
+            remote: r.name,
+            platform: r.platform || "Git",
+            pushUrl: r.pushUrl || r.fetchUrl,
+            localBranch: "",
+            remoteBranch: "",
+            success: false,
+            output: "",
+            error: extractErrorMessage(err),
+            durationMs: Date.now() - t0,
+          });
+        }
+      }
+      return out;
+    }),
   saveRemoteAuth: (
     repoPath: string,
     remoteName: string,

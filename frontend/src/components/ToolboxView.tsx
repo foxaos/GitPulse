@@ -19,7 +19,9 @@ import {
   Eye,
   EyeOff,
   Wifi,
+  ArrowUpFromLine,
 } from "lucide-react";
+import { inferPlatformLabel } from "./BranchAndScanModals";
 import type {
   BranchInfo,
   GitConfigItem,
@@ -35,7 +37,10 @@ interface ToolboxViewProps {
   repoState: string;
   branches: BranchInfo[];
   remotes: RemoteInfo[];
+  currentBranch?: string;
+  pushTags?: boolean;
   initialSection?: "reflog" | "worktrees" | "submodules" | "bisect" | "settings";
+  onOpenRemoteModal?: () => void;
   onRefreshAll: () => void;
   onImportWorktreeAsRepo: (dirPath: string) => void;
   onToast: (type: "success" | "error" | "info", msg: string) => void;
@@ -46,7 +51,10 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
   repoState,
   branches,
   remotes,
+  currentBranch = "",
+  pushTags = true,
   initialSection = "reflog",
+  onOpenRemoteModal,
   onRefreshAll,
   onImportWorktreeAsRepo,
   onToast,
@@ -79,7 +87,11 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
   const [newRemoteUrl, setNewRemoteUrl] = useState("");
   const [newRemoteUser, setNewRemoteUser] = useState("");
   const [newRemotePass, setNewRemotePass] = useState("");
+  const [newRemoteSyncPush, setNewRemoteSyncPush] = useState(true);
   const [showNewPass, setShowNewPass] = useState(false);
+  const [syncPushingNow, setSyncPushingNow] = useState(false);
+
+  const boundRemotes = remotes.filter((r) => r.syncPush !== false);
 
   const [editingRemote, setEditingRemote] = useState<string | null>(null);
   const [editRemoteUrl, setEditRemoteUrl] = useState("");
@@ -711,11 +723,131 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                   minWidth: 0,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600 }}>
-                  <Globe size={15} color="var(--accent)" /> 远程仓库源与账号密码配置 (git remote)
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600 }}>
+                    <Globe size={15} color="var(--accent)" />
+                    <span>
+                      {tr(
+                        "远程源管理与多平台同步推送绑定 (git remote)",
+                        "Multi-Remote Binding & Auth (git remote)"
+                      )}
+                    </span>
+                    {remotes.length > 0 && (
+                      <span className="badge badge-accent">
+                        {tr(
+                          `已绑定 ${boundRemotes.length}/${remotes.length} 源`,
+                          `${boundRemotes.length}/${remotes.length} Bound`
+                        )}
+                      </span>
+                    )}
+                  </div>
+                  {onOpenRemoteModal && (
+                    <button className="btn btn-xs" onClick={onOpenRemoteModal}>
+                      <Plus size={12} /> {tr("批量绑定多平台...", "Batch Bind...")}
+                    </button>
+                  )}
                 </div>
 
-                {/* 新增远程源（支持直接配置账号密码） */}
+                {remotes.length > 0 && (
+                  <div
+                    style={{
+                      padding: "8px 10px",
+                      borderRadius: 6,
+                      background:
+                        boundRemotes.length > 1 ? "var(--accent-soft)" : "var(--bg-app)",
+                      border:
+                        boundRemotes.length > 1
+                          ? "1px solid var(--accent)"
+                          : "1px solid var(--border-subtle)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      flexWrap: "wrap",
+                      fontSize: 12,
+                    }}
+                  >
+                    <span>
+                      {boundRemotes.length > 1
+                        ? tr(
+                            `已绑定 ${boundRemotes.length} 个同步推送平台：${boundRemotes
+                              .map((r) => r.name)
+                              .join("、")}`,
+                            `Simultaneous push bound to: ${boundRemotes
+                              .map((r) => r.name)
+                              .join(", ")}`
+                          )
+                        : tr(
+                            "可为当前仓库绑定多个远程平台，点击推送时自动多端同步",
+                            "Bind multiple remotes to push to multiple platforms simultaneously"
+                          )}
+                    </span>
+                    <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                      {remotes.length > 1 && boundRemotes.length < remotes.length && (
+                        <button
+                          type="button"
+                          className="btn btn-xs"
+                          onClick={async () => {
+                            try {
+                              await gitApi.setBoundPushRemotes(
+                                repoPath,
+                                remotes.map((r) => r.name)
+                              );
+                              onToast("success", "已绑定全部远程源参与同时推送");
+                              onRefreshAll();
+                            } catch (err) {
+                              onToast("error", extractErrorMessage(err));
+                            }
+                          }}
+                        >
+                          {tr("全部绑定", "Bind All")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn-primary btn-xs"
+                        disabled={syncPushingNow || boundRemotes.length === 0}
+                        onClick={async () => {
+                          setSyncPushingNow(true);
+                          try {
+                            const res = await gitApi.pushToMultipleRemotes(
+                              repoPath,
+                              boundRemotes.map((r) => r.name),
+                              currentBranch || "",
+                              "",
+                              false,
+                              pushTags
+                            );
+                            onRefreshAll();
+                            onToast(res.failed === 0 ? "success" : "error", res.summary);
+                          } catch (err) {
+                            onToast("error", extractErrorMessage(err));
+                          } finally {
+                            setSyncPushingNow(false);
+                          }
+                        }}
+                      >
+                        <ArrowUpFromLine size={11} />
+                        {syncPushingNow
+                          ? tr("同步推送中...", "Pushing...")
+                          : tr(
+                              `立即同步推送 (${boundRemotes.length} 源)`,
+                              `Sync Push (${boundRemotes.length})`
+                            )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* 新增远程源（支持快捷平台命名、账号密码与绑定多源同时推送） */}
                 <div
                   style={{
                     padding: 10,
@@ -728,12 +860,31 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                     minWidth: 0,
                   }}
                 >
-                  <div style={{ display: "grid", gridTemplateColumns: "88px minmax(0, 1fr)", gap: 6 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                      {tr("快捷平台：", "Presets:")}
+                    </span>
+                    {["origin", "github", "gitee", "gitlab", "gitea", "backup"].map((preset) => {
+                      const used = remotes.some((r) => r.name === preset);
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          className="btn btn-xs"
+                          style={{ opacity: used ? 0.55 : 1 }}
+                          onClick={() => setNewRemoteName(used ? `${preset}-2` : preset)}
+                        >
+                          {preset}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "92px minmax(0, 1fr)", gap: 6 }}>
                     <input
                       type="text"
                       value={newRemoteName}
                       onChange={(e) => setNewRemoteName(e.target.value)}
-                      placeholder="如 origin"
+                      placeholder="如 gitee"
                     />
                     <input
                       type="text"
@@ -771,17 +922,24 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                       onClick={async () => {
                         if (!newRemoteName.trim() || !newRemoteUrl.trim()) return;
                         try {
-                          await gitApi.addRemoteWithAuth(
+                          const targetName = newRemoteName.trim();
+                          await gitApi.addRemoteWithOptions(
                             repoPath,
-                            newRemoteName.trim(),
+                            targetName,
                             newRemoteUrl.trim(),
                             newRemoteUser,
-                            newRemotePass
+                            newRemotePass,
+                            newRemoteSyncPush
                           );
                           setNewRemoteUrl("");
                           setNewRemoteUser("");
                           setNewRemotePass("");
-                          onToast("success", `已添加远程源 ${newRemoteName.trim()}`);
+                          onToast(
+                            "success",
+                            newRemoteSyncPush
+                              ? `已添加并绑定同步推送远程源 ${targetName}`
+                              : `已添加远程源 ${targetName}`
+                          );
                           onRefreshAll();
                         } catch (err) {
                           onToast("error", extractErrorMessage(err));
@@ -791,6 +949,26 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                       添加
                     </button>
                   </div>
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      fontSize: 11.5,
+                      color: "var(--text-secondary)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={newRemoteSyncPush}
+                      onChange={(e) => setNewRemoteSyncPush(e.target.checked)}
+                    />
+                    {tr(
+                      "绑定到多源同步推送（推送代码时同时推送到该平台）",
+                      "Bind for simultaneous multi-remote push"
+                    )}
+                  </label>
                 </div>
 
                 {remotes.map((r) => {
@@ -821,8 +999,56 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                         }}
                       >
                         <div style={{ minWidth: 0, flex: "1 1 160px" }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <label
+                              onClick={async (e) => {
+                                e.preventDefault();
+                                const curBound = r.syncPush !== false;
+                                try {
+                                  await gitApi.setRemoteSyncPush(repoPath, r.name, !curBound);
+                                  onToast(
+                                    "success",
+                                    !curBound
+                                      ? `已将 ${r.name} 绑定到同时推送列表`
+                                      : `已将 ${r.name} 移出同时推送列表`
+                                  );
+                                  onRefreshAll();
+                                } catch (err) {
+                                  onToast("error", extractErrorMessage(err));
+                                }
+                              }}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                                padding: "1px 7px",
+                                borderRadius: 999,
+                                cursor: "pointer",
+                                fontSize: 11,
+                                fontWeight: 600,
+                                background:
+                                  r.syncPush !== false
+                                    ? "var(--success-soft)"
+                                    : "var(--bg-hover)",
+                                color:
+                                  r.syncPush !== false
+                                    ? "var(--success)"
+                                    : "var(--text-muted)",
+                              }}
+                              title="点击切换是否绑定参与多远程源同时推送"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={r.syncPush !== false}
+                                onChange={() => {}}
+                                style={{ accentColor: "var(--success)" }}
+                              />
+                              {r.syncPush !== false ? tr("同步推送", "Sync") : tr("未绑定", "Off")}
+                            </label>
                             <span style={{ fontWeight: 600 }}>{r.name}</span>
+                            <span className="badge badge-accent">
+                              {inferPlatformLabel(r.pushUrl || r.fetchUrl, r.platform)}
+                            </span>
                             {r.authMode === "ssh" ? (
                               <span className="badge badge-purple">SSH</span>
                             ) : r.username || r.hasPassword ? (

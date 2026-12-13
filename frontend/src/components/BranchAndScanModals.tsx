@@ -23,8 +23,11 @@ import type {
   BranchCompareResult,
   BranchInfo,
   FileDiffResult,
+  MultiPushResult,
   PullRequestInfo,
+  RemoteBindInput,
   RemoteInfo,
+  RemotePushDetail,
   ScanProgressEvent,
 } from "../types/git";
 import { gitApi, extractErrorMessage } from "../services/api";
@@ -176,40 +179,123 @@ export const ScanProgressModal: React.FC<{
   );
 };
 
-/* ==================== 2. 远程源与私有仓库账号密码配置弹窗 ==================== */
+/* ==================== 2. 远程源管理与多平台同步推送绑定弹窗 ==================== */
+const REMOTE_NAME_PRESETS = [
+  { name: "origin", label: "origin" },
+  { name: "github", label: "github (GitHub)" },
+  { name: "gitee", label: "gitee (Gitee)" },
+  { name: "gitlab", label: "gitlab (GitLab)" },
+  { name: "gitea", label: "gitea (Gitea)" },
+  { name: "codeup", label: "codeup (云效)" },
+  { name: "gitcode", label: "gitcode (GitCode)" },
+  { name: "backup", label: "backup (备份源)" },
+];
+
+export function inferPlatformLabel(url: string, fallback?: string): string {
+  const u = (url || "").trim().toLowerCase();
+  if (!u) return fallback || "Git";
+  if (u.includes("github")) return "GitHub";
+  if (u.includes("gitee")) return "Gitee";
+  if (u.includes("gitlab")) return "GitLab";
+  if (u.includes("bitbucket")) return "Bitbucket";
+  if (u.includes("codeberg")) return "Codeberg";
+  if (u.includes("gitea")) return "Gitea";
+  if (u.includes("codeup") || u.includes("aliyun")) return "Codeup";
+  if (u.includes("coding.net")) return "Coding";
+  if (u.includes("gitcode")) return "GitCode";
+  if (u.includes("cnb.cool")) return "CNB";
+  return fallback || "Git";
+}
+
 export const RemoteConfigModal: React.FC<{
   open: boolean;
   repoPath: string;
   remotes: RemoteInfo[];
+  currentBranch?: string;
+  pushTags?: boolean;
+  onPushRejected?: (errMsg: string) => boolean;
   onClose: () => void;
   onRefreshAll: () => void;
   onToast: (type: "success" | "error" | "info", msg: string) => void;
-}> = ({ open, repoPath, remotes, onClose, onRefreshAll, onToast }) => {
+}> = ({
+  open,
+  repoPath,
+  remotes,
+  currentBranch = "",
+  pushTags = true,
+  onPushRejected,
+  onClose,
+  onRefreshAll,
+  onToast,
+}) => {
   const { tr } = useI18n();
+  const [addMode, setAddMode] = useState<"single" | "batch">("single");
+
+  // 单个新增状态
   const [newName, setNewName] = useState("origin");
   const [newUrl, setNewUrl] = useState("");
   const [newUser, setNewUser] = useState("");
   const [newPass, setNewPass] = useState("");
+  const [newSyncPush, setNewSyncPush] = useState(true);
   const [showNewPass, setShowNewPass] = useState(false);
 
+  // 批量绑定多平台状态
+  const [batchRows, setBatchRows] = useState<RemoteBindInput[]>([]);
+  const [batchSubmitting, setBatchSubmitting] = useState(false);
+
+  // 编辑单个已有远程源状态
   const [editingRemote, setEditingRemote] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
   const [editUrl, setEditUrl] = useState("");
   const [editUser, setEditUser] = useState("");
   const [editPass, setEditPass] = useState("");
   const [showEditPass, setShowEditPass] = useState(false);
+
+  // 连接检测与一键多源同步推送状态
   const [testingRemote, setTestingRemote] = useState<string | null>(null);
+  const [testingAll, setTestingAll] = useState(false);
+  const [testMap, setTestMap] = useState<
+    Record<string, { ok: boolean; msg: string; ms?: number }>
+  >({});
+  const [syncPushing, setSyncPushing] = useState(false);
+  const [lastPushResult, setLastPushResult] = useState<MultiPushResult | null>(null);
+
+  const pickNextUnusedName = (existing: RemoteInfo[]): string => {
+    const used = new Set(existing.map((r) => r.name));
+    for (const p of ["origin", "gitee", "github", "gitlab", "gitea", "backup"]) {
+      if (!used.has(p)) return p;
+    }
+    return `remote-${existing.length + 1}`;
+  };
+
+  const buildDefaultBatchRows = (existing: RemoteInfo[]): RemoteBindInput[] => {
+    const used = new Set(existing.map((r) => r.name));
+    const candidates = ["origin", "github", "gitee", "gitlab", "gitea"].filter(
+      (n) => !used.has(n)
+    );
+    const first = candidates[0] || "github";
+    const second = candidates[1] || "gitee";
+    return [
+      { name: first, url: "", username: "", password: "", syncPush: true },
+      { name: second, url: "", username: "", password: "", syncPush: true },
+    ];
+  };
 
   useEffect(() => {
     if (open) {
-      if (remotes.length > 0) {
-        setNewName(remotes.some((r) => r.name === "origin") ? "upstream" : "origin");
+      setNewName(pickNextUnusedName(remotes));
+      setNewSyncPush(true);
+      setBatchRows(buildDefaultBatchRows(remotes));
+      setTestMap({});
+      setLastPushResult(null);
+      if (remotes.length === 1) {
         const first = remotes[0];
         setEditingRemote(first.name);
+        setEditName(first.name);
         setEditUrl(first.fetchUrl);
         setEditUser(first.username || "");
         setEditPass("");
       } else {
-        setNewName("origin");
         setEditingRemote(null);
       }
     }
@@ -217,25 +303,146 @@ export const RemoteConfigModal: React.FC<{
 
   if (!open) return null;
 
+  const boundRemotes = remotes.filter((r) => r.syncPush !== false);
+  const allBound = remotes.length > 0 && boundRemotes.length === remotes.length;
+
   const selectForEdit = (r: RemoteInfo) => {
     setEditingRemote(r.name);
+    setEditName(r.name);
     setEditUrl(r.fetchUrl);
     setEditUser(r.username || "");
     setEditPass("");
     setShowEditPass(false);
   };
 
+  const handleToggleSync = async (r: RemoteInfo) => {
+    const curBound = r.syncPush !== false;
+    try {
+      await gitApi.setRemoteSyncPush(repoPath, r.name, !curBound);
+      onToast(
+        "success",
+        !curBound
+          ? tr(
+              `已将「${r.name}」绑定到多源同步推送列表`,
+              `Bound "${r.name}" for simultaneous multi-remote push`
+            )
+          : tr(
+              `已将「${r.name}」移出多源同步推送列表`,
+              `Unbound "${r.name}" from simultaneous push`
+            )
+      );
+      onRefreshAll();
+    } catch (err) {
+      onToast("error", extractErrorMessage(err));
+    }
+  };
+
+  const handleBindAllOrPrimary = async (bindAll: boolean) => {
+    if (remotes.length === 0) return;
+    try {
+      const names = bindAll
+        ? remotes.map((r) => r.name)
+        : [remotes.find((r) => r.name === "origin")?.name || remotes[0].name];
+      await gitApi.setBoundPushRemotes(repoPath, names);
+      onToast(
+        "success",
+        bindAll
+          ? tr(
+              `已一键绑定全部 ${names.length} 个远程源，推送时将同时同步所有平台`,
+              `Bound all ${names.length} remotes for simultaneous push`
+            )
+          : tr(
+              `已切换为仅推送主远程源 (${names[0]})`,
+              `Switched to primary remote only (${names[0]})`
+            )
+      );
+      onRefreshAll();
+    } catch (err) {
+      onToast("error", extractErrorMessage(err));
+    }
+  };
+
+  const handleTestAllBound = async () => {
+    if (boundRemotes.length === 0) return;
+    setTestingAll(true);
+    try {
+      const details: RemotePushDetail[] = await gitApi.testBoundRemotes(repoPath);
+      const nextMap: Record<string, { ok: boolean; msg: string; ms?: number }> = {};
+      let okCnt = 0;
+      for (const d of details) {
+        if (d.success) okCnt++;
+        nextMap[d.remote] = {
+          ok: d.success,
+          msg: d.success ? d.output || "连接正常" : d.error || "连接失败",
+          ms: d.durationMs,
+        };
+      }
+      setTestMap((prev) => ({ ...prev, ...nextMap }));
+      onToast(
+        okCnt === details.length ? "success" : "error",
+        tr(
+          `绑定源连通性检测完成：${okCnt} / ${details.length} 个平台可正常访问`,
+          `Connectivity check complete: ${okCnt} / ${details.length} bound remotes reachable`
+        )
+      );
+    } catch (err) {
+      onToast("error", extractErrorMessage(err));
+    } finally {
+      setTestingAll(false);
+    }
+  };
+
+  const handleSyncPushAllBound = async () => {
+    if (boundRemotes.length === 0) return;
+    setSyncPushing(true);
+    setLastPushResult(null);
+    try {
+      const res = await gitApi.pushToMultipleRemotes(
+        repoPath,
+        boundRemotes.map((r) => r.name),
+        currentBranch || "",
+        "",
+        false,
+        pushTags
+      );
+      setLastPushResult(res);
+      onRefreshAll();
+      if (res.failed === 0) {
+        onToast("success", res.summary);
+      } else {
+        onToast("error", res.summary);
+      }
+    } catch (err) {
+      onToast("error", extractErrorMessage(err));
+    } finally {
+      setSyncPushing(false);
+    }
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-card"
-        style={{ width: 640 }}
+        style={{ width: 720 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <Globe size={16} color="var(--accent)" />
-            <span>{tr("远程源与私有仓库账号密码配置 (git remote)", "Remotes & Private Credentials (git remote)")}</span>
+            <span>
+              {tr(
+                "远程源管理与多平台同时推送绑定 (git remote)",
+                "Multi-Remote Binding & Simultaneous Sync (git remote)"
+              )}
+            </span>
+            {remotes.length > 0 && (
+              <span className="badge badge-accent">
+                {tr(
+                  `已绑定 ${boundRemotes.length} / ${remotes.length} 个推送源`,
+                  `${boundRemotes.length} / ${remotes.length} Bound`
+                )}
+              </span>
+            )}
           </div>
           <button className="btn-ghost" onClick={onClose}>
             <X size={16} />
@@ -243,7 +450,217 @@ export const RemoteConfigModal: React.FC<{
         </div>
 
         <div className="modal-body" style={{ gap: 14 }}>
-          {/* 已有远程源列表及账号密码编辑器 */}
+          {/* 多平台同步推送绑定总控卡片 */}
+          {remotes.length > 0 && (
+            <div
+              style={{
+                padding: "11px 13px",
+                borderRadius: 8,
+                background:
+                  boundRemotes.length > 1 ? "var(--accent-soft)" : "var(--bg-elevated)",
+                border:
+                  boundRemotes.length > 1
+                    ? "1px solid var(--accent)"
+                    : "1px solid var(--border-subtle)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 9,
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  flexWrap: "wrap",
+                }}
+              >
+                <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                  {boundRemotes.length > 1
+                    ? tr(
+                        `已开启多平台同步推送：每次点击「推送 Push」或「提交并推送」将同时推送到 ${boundRemotes.length} 个远程平台`,
+                        `Multi-Remote Sync Active: Pushing will simultaneously push to ${boundRemotes.length} bound platforms`
+                      )
+                    : tr(
+                        "当前绑定 1 个远程推送源（在下方添加或勾选更多远程源，即可一键同时推送到 GitHub / Gitee / GitLab 等多个平台）",
+                        "1 remote bound. Add or check multiple remotes below to push to multiple platforms simultaneously."
+                      )}
+                </div>
+
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {remotes.length > 1 && !allBound && (
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      onClick={() => handleBindAllOrPrimary(true)}
+                    >
+                      {tr("一键绑定全部源", "Bind All Remotes")}
+                    </button>
+                  )}
+                  {boundRemotes.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      onClick={() => handleBindAllOrPrimary(false)}
+                    >
+                      {tr("仅保留主源", "Primary Only")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    disabled={testingAll || syncPushing}
+                    onClick={handleTestAllBound}
+                  >
+                    <Wifi size={12} />
+                    {testingAll
+                      ? tr("检测中...", "Testing...")
+                      : tr("检测绑定源连通性", "Test Bound")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary btn-xs"
+                    disabled={syncPushing || boundRemotes.length === 0}
+                    onClick={handleSyncPushAllBound}
+                    title={tr(
+                      "立即将当前本地分支同时推送到所有已绑定的远程仓库平台",
+                      "Immediately push current local branch to all bound remotes simultaneously"
+                    )}
+                  >
+                    <ArrowUpFromLine size={12} />
+                    {syncPushing
+                      ? tr("正在并发推送...", "Pushing...")
+                      : tr(
+                          `立即同步推送 (${boundRemotes.length} 源)`,
+                          `Sync Push Now (${boundRemotes.length})`
+                        )}
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                  {tr("同步目标：", "Bound targets:")}
+                </span>
+                {boundRemotes.map((r) => (
+                  <span key={r.name} className="badge badge-success">
+                    ✓ {r.name} · {inferPlatformLabel(r.pushUrl || r.fetchUrl, r.platform)}
+                  </span>
+                ))}
+              </div>
+
+              {/* 多平台同步推送逐源执行反馈面板 */}
+              {lastPushResult && (
+                <div
+                  style={{
+                    marginTop: 2,
+                    padding: "9px 11px",
+                    borderRadius: 6,
+                    background: "var(--bg-panel)",
+                    border: "1px solid var(--border-subtle)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 6,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      fontSize: 12,
+                      fontWeight: 600,
+                    }}
+                  >
+                    <span>
+                      {tr("本次多源同步推送报告", "Multi-Remote Push Report")} (
+                      {lastPushResult.succeeded}/{lastPushResult.total}{" "}
+                      {tr("成功", "succeeded")})
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      onClick={() => setLastPushResult(null)}
+                    >
+                      {tr("收起", "Dismiss")}
+                    </button>
+                  </div>
+                  {lastPushResult.results.map((item) => (
+                    <div
+                      key={item.remote}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        fontSize: 11.5,
+                        padding: "5px 8px",
+                        borderRadius: 5,
+                        background: item.success
+                          ? "var(--success-soft)"
+                          : "var(--danger-soft)",
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                        <span
+                          style={{
+                            fontWeight: 700,
+                            color: item.success ? "var(--success)" : "var(--danger)",
+                          }}
+                        >
+                          {item.success ? "✓" : "✗"} {item.remote} ({item.platform || "Git"})
+                        </span>
+                        <span className="mono" style={{ color: "var(--text-secondary)" }}>
+                          {item.localBranch} → {item.remote}/{item.remoteBranch}
+                        </span>
+                        <span style={{ color: "var(--text-muted)" }}>
+                          {item.durationMs}ms
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        {item.success ? (
+                          <span style={{ color: "var(--success)", fontWeight: 500 }}>
+                            {tr("推送成功", "Pushed")}
+                          </span>
+                        ) : (
+                          <>
+                            <span
+                              style={{
+                                color: "var(--danger)",
+                                maxWidth: 260,
+                              }}
+                              className="truncate"
+                              title={item.error}
+                            >
+                              {item.error}
+                            </span>
+                            {item.nonFastForward && onPushRejected && (
+                              <button
+                                type="button"
+                                className="btn btn-xs"
+                                onClick={() => {
+                                  const tag = `[NON_FAST_FORWARD::${item.localBranch}::${item.remote}::${item.remoteBranch}] ${item.error || ""}`;
+                                  if (onPushRejected(tag)) {
+                                    onClose();
+                                  }
+                                }}
+                              >
+                                {tr("一键处理同步", "Resolve Sync")}
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 已有远程源列表及同步绑定开关 */}
           {remotes.length === 0 ? (
             <div
               style={{
@@ -255,15 +672,25 @@ export const RemoteConfigModal: React.FC<{
                 textAlign: "center",
               }}
             >
-              当前仓库尚未配置任何远程源，请在下方添加远程地址及账号密码。
+              {tr(
+                "当前仓库尚未绑定任何远程源，请在下方添加单个或多个平台仓库地址（如 GitHub + Gitee + GitLab）。",
+                "No remotes configured yet. Add one or batch-bind multiple platform repositories below."
+              )}
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)" }}>
-                已配置的远程源 ({remotes.length}) — 点击可配置账号与密码/访问令牌：
+                {tr(
+                  `已配置的远程源 (${remotes.length}) — 勾选「同步推送」即可将该平台加入同时推送组，每个平台独立保存账号令牌：`,
+                  `Configured Remotes (${remotes.length}) — Toggle "Sync Push" to include in simultaneous push:`
+                )}
               </div>
               {remotes.map((r) => {
                 const isEditing = editingRemote === r.name;
+                const isBound = r.syncPush !== false;
+                const plat = inferPlatformLabel(r.pushUrl || r.fetchUrl, r.platform);
+                const testState = testMap[r.name];
+
                 return (
                   <div
                     key={r.name}
@@ -273,6 +700,8 @@ export const RemoteConfigModal: React.FC<{
                       background: "var(--bg-elevated)",
                       border: isEditing
                         ? "1px solid var(--accent)"
+                        : isBound
+                        ? "1px solid rgba(34, 197, 94, 0.38)"
                         : "1px solid var(--border-subtle)",
                       display: "flex",
                       flexDirection: "column",
@@ -285,19 +714,85 @@ export const RemoteConfigModal: React.FC<{
                         alignItems: "center",
                         justifyContent: "space-between",
                         gap: 8,
+                        flexWrap: "wrap",
                       }}
                     >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <div style={{ minWidth: 0, flex: "1 1 260px" }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 7,
+                            flexWrap: "wrap",
+                          }}
+                        >
+                          <label
+                            onClick={(e) => {
+                              e.preventDefault();
+                              handleToggleSync(r);
+                            }}
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 5,
+                              padding: "2px 8px",
+                              borderRadius: 999,
+                              cursor: "pointer",
+                              fontSize: 11.5,
+                              fontWeight: 600,
+                              background: isBound ? "var(--success-soft)" : "var(--bg-hover)",
+                              color: isBound ? "var(--success)" : "var(--text-muted)",
+                              border: isBound
+                                ? "1px solid rgba(34, 197, 94, 0.4)"
+                                : "1px solid var(--border-subtle)",
+                            }}
+                            title={tr(
+                              "点击切换是否将此远程源加入多平台同时推送",
+                              "Toggle simultaneous push binding for this remote"
+                            )}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isBound}
+                              onChange={() => {}}
+                              style={{ cursor: "pointer", accentColor: "var(--success)" }}
+                            />
+                            {isBound
+                              ? tr("已绑定同步推送", "Bound for Push")
+                              : tr("未绑定推送", "Unbound")}
+                          </label>
+
                           <span style={{ fontWeight: 700, fontSize: 13.5 }}>{r.name}</span>
+                          <span className="badge badge-accent">{plat}</span>
+
                           {r.authMode === "ssh" ? (
-                            <span className="badge badge-purple">SSH 密钥认证</span>
+                            <span className="badge badge-purple">
+                              {tr("SSH 密钥", "SSH Key")}
+                            </span>
                           ) : r.username || r.hasPassword ? (
                             <span className="badge badge-success">
-                              已配置账号: {r.username || "令牌认证"}
+                              {tr("账号: ", "Auth: ")}
+                              {r.username || tr("令牌认证", "Token")}
                             </span>
                           ) : (
-                            <span className="badge badge-warning">未配置账号密码</span>
+                            <span className="badge badge-warning">
+                              {tr("未配账号", "No Auth")}
+                            </span>
+                          )}
+
+                          {testState && (
+                            <span
+                              className={`badge ${
+                                testState.ok ? "badge-success" : "badge-danger"
+                              }`}
+                              title={testState.msg}
+                            >
+                              {testState.ok
+                                ? `✓ ${tr("连接正常", "OK")}${
+                                    testState.ms ? ` (${testState.ms}ms)` : ""
+                                  }`
+                                : `✗ ${tr("连接异常", "Failed")}`}
+                            </span>
                           )}
                         </div>
                         <div
@@ -305,37 +800,58 @@ export const RemoteConfigModal: React.FC<{
                           style={{
                             fontSize: 11.5,
                             color: "var(--text-secondary)",
-                            marginTop: 3,
+                            marginTop: 4,
                           }}
+                          title={r.pushUrl || r.fetchUrl}
                         >
-                          {r.fetchUrl}
+                          {r.pushUrl || r.fetchUrl}
+                          {r.pushUrls && r.pushUrls.length > 1 && (
+                            <span style={{ marginLeft: 6, color: "var(--accent)" }}>
+                              (+{r.pushUrls.length - 1} pushUrl)
+                            </span>
+                          )}
                         </div>
                       </div>
 
-                      <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                      <div style={{ display: "flex", gap: 6, flexShrink: 0, flexWrap: "wrap" }}>
                         <button
                           className="btn btn-xs"
                           disabled={testingRemote === r.name}
                           onClick={async () => {
                             setTestingRemote(r.name);
                             try {
+                              const t0 = Date.now();
                               const msg = await gitApi.testRemoteAuth(
                                 repoPath,
                                 r.name,
                                 isEditing ? editUser : "",
                                 isEditing ? editPass : ""
                               );
+                              setTestMap((prev) => ({
+                                ...prev,
+                                [r.name]: { ok: true, msg, ms: Date.now() - t0 },
+                              }));
                               onToast("success", msg);
                             } catch (err) {
-                              onToast("error", extractErrorMessage(err));
+                              const em = extractErrorMessage(err);
+                              setTestMap((prev) => ({
+                                ...prev,
+                                [r.name]: { ok: false, msg: em },
+                              }));
+                              onToast("error", em);
                             } finally {
                               setTestingRemote(null);
                             }
                           }}
-                          title="测试远程仓库连接与账号密码是否有效"
+                          title={tr(
+                            "测试该远程仓库连接与账号密码是否有效",
+                            "Test remote connection & credentials"
+                          )}
                         >
                           <Wifi size={12} />
-                          {testingRemote === r.name ? "检测中..." : "测试连接"}
+                          {testingRemote === r.name
+                            ? tr("检测中...", "Testing...")
+                            : tr("测试连接", "Test")}
                         </button>
                         <button
                           className="btn btn-xs"
@@ -344,15 +860,25 @@ export const RemoteConfigModal: React.FC<{
                           }
                         >
                           <KeyRound size={12} />
-                          {isEditing ? "收起" : "配置账号密码"}
+                          {isEditing
+                            ? tr("收起", "Collapse")
+                            : tr("编辑与账号", "Edit & Auth")}
                         </button>
                         <button
                           className="btn-danger btn-xs"
                           onClick={async () => {
-                            if (!window.confirm(`确定移除远程源 ${r.name} 吗？`)) return;
+                            if (
+                              !window.confirm(
+                                tr(
+                                  `确定移除远程源 ${r.name} 吗？`,
+                                  `Remove remote "${r.name}"?`
+                                )
+                              )
+                            )
+                              return;
                             try {
                               await gitApi.removeRemote(repoPath, r.name);
-                              onToast("info", `已移除远程源 ${r.name}`);
+                              onToast("info", tr(`已移除远程源 ${r.name}`, `Removed remote ${r.name}`));
                               onRefreshAll();
                             } catch (err) {
                               onToast("error", extractErrorMessage(err));
@@ -374,14 +900,31 @@ export const RemoteConfigModal: React.FC<{
                           gap: 10,
                         }}
                       >
-                        <div className="form-field">
-                          <label>远程仓库地址 (URL)</label>
-                          <input
-                            type="text"
-                            value={editUrl}
-                            onChange={(e) => setEditUrl(e.target.value)}
-                            placeholder="https://github.com/owner/repo.git"
-                          />
+                        <div
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "140px 1fr",
+                            gap: 10,
+                          }}
+                        >
+                          <div className="form-field">
+                            <label>{tr("远程源名称", "Remote Name")}</label>
+                            <input
+                              type="text"
+                              value={editName}
+                              onChange={(e) => setEditName(e.target.value)}
+                              placeholder="origin"
+                            />
+                          </div>
+                          <div className="form-field">
+                            <label>{tr("远程仓库地址 (URL)", "Remote URL")}</label>
+                            <input
+                              type="text"
+                              value={editUrl}
+                              onChange={(e) => setEditUrl(e.target.value)}
+                              placeholder="https://github.com/owner/repo.git"
+                            />
+                          </div>
                         </div>
 
                         <div
@@ -392,19 +935,19 @@ export const RemoteConfigModal: React.FC<{
                           }}
                         >
                           <div className="form-field">
-                            <label>账号 (用户名 / 邮箱)</label>
+                            <label>{tr("账号 (用户名 / 邮箱)", "Username / Email")}</label>
                             <input
                               type="text"
                               value={editUser}
                               onChange={(e) => setEditUser(e.target.value)}
-                              placeholder="私有仓库登录账号"
+                              placeholder={tr("该平台私有仓库账号", "Platform username")}
                             />
                           </div>
 
                           <div className="form-field">
                             <label>
-                              密码 / 个人访问令牌 (Token)
-                              {r.hasPassword && " · 已保存"}
+                              {tr("密码 / 个人访问令牌 (Token)", "Password / Access Token")}
+                              {r.hasPassword && tr(" · 已保存", " · Saved")}
                             </label>
                             <div style={{ display: "flex", gap: 4 }}>
                               <input
@@ -414,15 +957,14 @@ export const RemoteConfigModal: React.FC<{
                                 onChange={(e) => setEditPass(e.target.value)}
                                 placeholder={
                                   r.hasPassword
-                                    ? "留空则保持原密码不变，输入新密码可覆盖"
-                                    : "输入密码或 GitHub/GitLab/Gitee Token"
+                                    ? tr("留空保持原密码不变，输入可覆盖", "Leave blank to keep saved token")
+                                    : tr("输入密码或该平台 PAT Token", "Password or PAT token")
                                 }
                               />
                               <button
                                 type="button"
                                 className="btn-ghost"
                                 onClick={() => setShowEditPass((s) => !s)}
-                                title={showEditPass ? "隐藏密码" : "显示密码"}
                               >
                                 {showEditPass ? <EyeOff size={14} /> : <Eye size={14} />}
                               </button>
@@ -439,7 +981,10 @@ export const RemoteConfigModal: React.FC<{
                           }}
                         >
                           <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                            提示：GitHub / GitLab 若开启了双重验证，密码栏请填写个人访问令牌 (PAT)。凭证仅加密级权限保存在本机，不会写入代码库。
+                            {tr(
+                              "提示：不同远程平台（如 GitHub、Gitee、GitLab）的账号与 Token 彼此独立加密存储，互不干扰。",
+                              "Tip: Each bound remote stores its own credentials independently."
+                            )}
                           </span>
                           <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
                             {(r.username || r.hasPassword) && (
@@ -458,7 +1003,7 @@ export const RemoteConfigModal: React.FC<{
                                   }
                                 }}
                               >
-                                清除凭证
+                                {tr("清除凭证", "Clear Auth")}
                               </button>
                             )}
                             <button
@@ -466,23 +1011,33 @@ export const RemoteConfigModal: React.FC<{
                               className="btn-primary btn-xs"
                               onClick={async () => {
                                 try {
+                                  let targetName = r.name;
+                                  const nextName = editName.trim();
+                                  if (nextName && nextName !== r.name) {
+                                    await gitApi.renameRemote(repoPath, r.name, nextName);
+                                    targetName = nextName;
+                                    setEditingRemote(nextName);
+                                  }
                                   if (editUrl.trim() && editUrl.trim() !== r.fetchUrl) {
                                     await gitApi.setRemoteURL(
                                       repoPath,
-                                      r.name,
+                                      targetName,
                                       editUrl.trim()
                                     );
                                   }
                                   await gitApi.saveRemoteAuth(
                                     repoPath,
-                                    r.name,
+                                    targetName,
                                     editUser,
                                     editPass
                                   );
                                   setEditPass("");
                                   onToast(
                                     "success",
-                                    `已保存远程源 ${r.name} 的地址与账号密码配置`
+                                    tr(
+                                      `已保存远程源 ${targetName} 的配置`,
+                                      `Saved remote ${targetName}`
+                                    )
                                   );
                                   onRefreshAll();
                                 } catch (err) {
@@ -490,7 +1045,7 @@ export const RemoteConfigModal: React.FC<{
                                 }
                               }}
                             >
-                              保存配置
+                              {tr("保存配置", "Save")}
                             </button>
                           </div>
                         </div>
@@ -502,7 +1057,7 @@ export const RemoteConfigModal: React.FC<{
             </div>
           )}
 
-          {/* 新增远程源（含账号密码） */}
+          {/* 新增 / 批量绑定多平台远程源 */}
           <div
             style={{
               padding: 12,
@@ -514,77 +1069,383 @@ export const RemoteConfigModal: React.FC<{
               gap: 10,
             }}
           >
-            <div style={{ fontWeight: 600, fontSize: 12.5 }}>添加新的远程仓库源</div>
-            <div style={{ display: "grid", gridTemplateColumns: "120px 1fr", gap: 8 }}>
-              <input
-                type="text"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="名称 (如 origin)"
-              />
-              <input
-                type="text"
-                value={newUrl}
-                onChange={(e) => setNewUrl(e.target.value)}
-                placeholder="远程地址 https://... 或 git@..."
-              />
-            </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 8 }}>
-              <input
-                type="text"
-                value={newUser}
-                onChange={(e) => setNewUser(e.target.value)}
-                placeholder="账号 (私有库选填)"
-              />
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                flexWrap: "wrap",
+              }}
+            >
+              <div style={{ fontWeight: 600, fontSize: 12.5 }}>
+                {tr(
+                  "为当前仓库绑定新的远程平台源",
+                  "Bind Additional Remote Platforms to This Repository"
+                )}
+              </div>
               <div style={{ display: "flex", gap: 4 }}>
-                <input
-                  type={showNewPass ? "text" : "password"}
-                  style={{ flex: 1 }}
-                  value={newPass}
-                  onChange={(e) => setNewPass(e.target.value)}
-                  placeholder="密码 / 访问令牌 Token (选填)"
-                />
                 <button
                   type="button"
-                  className="btn-ghost"
-                  onClick={() => setShowNewPass((s) => !s)}
+                  className={`nav-pill ${addMode === "single" ? "active" : ""}`}
+                  style={{ padding: "3px 9px", fontSize: 11.5 }}
+                  onClick={() => setAddMode("single")}
                 >
-                  {showNewPass ? <EyeOff size={14} /> : <Eye size={14} />}
+                  {tr("单个添加", "Single Add")}
+                </button>
+                <button
+                  type="button"
+                  className={`nav-pill ${addMode === "batch" ? "active" : ""}`}
+                  style={{ padding: "3px 9px", fontSize: 11.5 }}
+                  onClick={() => {
+                    if (batchRows.length === 0) {
+                      setBatchRows(buildDefaultBatchRows(remotes));
+                    }
+                    setAddMode("batch");
+                  }}
+                >
+                  {tr("批量绑定多个平台仓库", "Batch Bind Multi-Platform")}
                 </button>
               </div>
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={!newName.trim() || !newUrl.trim()}
-                onClick={async () => {
-                  try {
-                    await gitApi.addRemoteWithAuth(
-                      repoPath,
-                      newName.trim(),
-                      newUrl.trim(),
-                      newUser,
-                      newPass
-                    );
-                    setNewUrl("");
-                    setNewUser("");
-                    setNewPass("");
-                    onToast("success", `已添加远程源 ${newName.trim()}`);
-                    onRefreshAll();
-                  } catch (err) {
-                    onToast("error", extractErrorMessage(err));
-                  }
-                }}
-              >
-                <Plus size={14} /> 添加远程源
-              </button>
             </div>
+
+            {addMode === "single" ? (
+              <>
+                {/* 快捷平台命名预设胶囊 */}
+                <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                    {tr("快捷命名：", "Quick name:")}
+                  </span>
+                  {REMOTE_NAME_PRESETS.map((p) => {
+                    const exists = remotes.some((r) => r.name === p.name);
+                    return (
+                      <button
+                        key={p.name}
+                        type="button"
+                        className="btn btn-xs"
+                        style={{
+                          opacity: exists ? 0.55 : 1,
+                          borderColor:
+                            newName.trim() === p.name ? "var(--accent)" : undefined,
+                          color:
+                            newName.trim() === p.name ? "var(--accent)" : undefined,
+                        }}
+                        onClick={() =>
+                          setNewName(exists ? `${p.name}-2` : p.name)
+                        }
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "130px 1fr", gap: 8 }}>
+                  <input
+                    type="text"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder={tr("名称 (如 gitee)", "Name (e.g. gitee)")}
+                  />
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <input
+                      type="text"
+                      style={{ flex: 1 }}
+                      value={newUrl}
+                      onChange={(e) => setNewUrl(e.target.value)}
+                      placeholder="https://github.com/... 或 https://gitee.com/... 或 git@..."
+                    />
+                    {newUrl.trim() && (
+                      <span className="badge badge-accent" style={{ flexShrink: 0 }}>
+                        {inferPlatformLabel(newUrl)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 8 }}>
+                  <input
+                    type="text"
+                    value={newUser}
+                    onChange={(e) => setNewUser(e.target.value)}
+                    placeholder={tr("该平台账号 (私有库选填)", "Username (optional)")}
+                  />
+                  <div style={{ display: "flex", gap: 4 }}>
+                    <input
+                      type={showNewPass ? "text" : "password"}
+                      style={{ flex: 1 }}
+                      value={newPass}
+                      onChange={(e) => setNewPass(e.target.value)}
+                      placeholder={tr("密码 / 访问令牌 Token (选填)", "Password / PAT (optional)")}
+                    />
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => setShowNewPass((s) => !s)}
+                    >
+                      {showNewPass ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={!newName.trim() || !newUrl.trim()}
+                    onClick={async () => {
+                      try {
+                        const addedName = newName.trim();
+                        const updated = await gitApi.addRemoteWithOptions(
+                          repoPath,
+                          addedName,
+                          newUrl.trim(),
+                          newUser,
+                          newPass,
+                          newSyncPush
+                        );
+                        setNewUrl("");
+                        setNewUser("");
+                        setNewPass("");
+                        setNewName(pickNextUnusedName(updated));
+                        onToast(
+                          "success",
+                          newSyncPush
+                            ? tr(
+                                `已添加并绑定远程源 ${addedName}，推送代码时将自动同步至此平台`,
+                                `Added & bound remote "${addedName}" for simultaneous push`
+                              )
+                            : tr(`已添加远程源 ${addedName}`, `Added remote "${addedName}"`)
+                        );
+                        onRefreshAll();
+                      } catch (err) {
+                        onToast("error", extractErrorMessage(err));
+                      }
+                    }}
+                  >
+                    <Plus size={14} /> {tr("添加远程源", "Add Remote")}
+                  </button>
+                </div>
+
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 12,
+                    color: "var(--text-secondary)",
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={newSyncPush}
+                    onChange={(e) => setNewSyncPush(e.target.checked)}
+                    style={{ accentColor: "var(--accent)" }}
+                  />
+                  {tr(
+                    "绑定到多源同步推送（本地推送代码时，自动同时推送到此远程平台仓库）",
+                    "Bind for simultaneous multi-remote push (push to this platform together with other bound remotes)"
+                  )}
+                </label>
+              </>
+            ) : (
+              /* 批量绑定多个平台仓库模式 */
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                  {tr(
+                    "一次填写多个代码托管平台（例如 GitHub + Gitee + GitLab / 自建 Gitea），点击保存即可全部绑定到当前本地仓库实现多端同时推送：",
+                    "Enter multiple remote platform URLs (e.g. GitHub + Gitee + GitLab) to bind them all at once:"
+                  )}
+                </div>
+
+                {batchRows.map((row, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      padding: 8,
+                      borderRadius: 6,
+                      background: "var(--bg-elevated)",
+                      border: "1px solid var(--border-subtle)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 6,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "110px 1fr auto auto",
+                        gap: 6,
+                        alignItems: "center",
+                      }}
+                    >
+                      <input
+                        type="text"
+                        value={row.name}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setBatchRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, name: v } : r))
+                          );
+                        }}
+                        placeholder={tr("如 github", "e.g. github")}
+                      />
+                      <input
+                        type="text"
+                        value={row.url}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setBatchRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, url: v } : r))
+                          );
+                        }}
+                        placeholder="https://... 或 git@..."
+                      />
+                      <label
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          fontSize: 11.5,
+                          cursor: "pointer",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={row.syncPush}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setBatchRows((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, syncPush: checked } : r
+                              )
+                            );
+                          }}
+                        />
+                        {tr("同步推送", "Sync")}
+                      </label>
+                      {batchRows.length > 1 && (
+                        <button
+                          type="button"
+                          className="btn-ghost btn-xs"
+                          onClick={() =>
+                            setBatchRows((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          title={tr("移除此行", "Remove row")}
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                      <input
+                        type="text"
+                        value={row.username}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setBatchRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, username: v } : r))
+                          );
+                        }}
+                        placeholder={tr("账号 (公开库或 SSH 可留空)", "Username (optional)")}
+                      />
+                      <input
+                        type="password"
+                        value={row.password}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setBatchRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, password: v } : r))
+                          );
+                        }}
+                        placeholder={tr("密码 / 访问令牌 Token (选填)", "Password / PAT (optional)")}
+                      />
+                    </div>
+                  </div>
+                ))}
+
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() => {
+                      const used = new Set([
+                        ...remotes.map((r) => r.name),
+                        ...batchRows.map((r) => r.name.trim()),
+                      ]);
+                      const suggest =
+                        ["github", "gitee", "gitlab", "gitea", "codeup", "backup"].find(
+                          (n) => !used.has(n)
+                        ) || `remote-${batchRows.length + 1}`;
+                      setBatchRows((prev) => [
+                        ...prev,
+                        {
+                          name: suggest,
+                          url: "",
+                          username: "",
+                          password: "",
+                          syncPush: true,
+                        },
+                      ]);
+                    }}
+                  >
+                    <Plus size={12} /> {tr("再添加一行平台仓库", "Add Another Platform Row")}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={
+                      batchSubmitting ||
+                      !batchRows.some((r) => r.name.trim() && r.url.trim())
+                    }
+                    onClick={async () => {
+                      const valid = batchRows.filter(
+                        (r) => r.name.trim() || r.url.trim()
+                      );
+                      setBatchSubmitting(true);
+                      try {
+                        const updated = await gitApi.batchAddRemotes(repoPath, valid);
+                        const boundCnt = updated.filter((r) => r.syncPush !== false).length;
+                        setBatchRows(buildDefaultBatchRows(updated));
+                        setAddMode("single");
+                        setNewName(pickNextUnusedName(updated));
+                        onToast(
+                          "success",
+                          tr(
+                            `已成功批量添加并绑定远程源（当前共绑定 ${boundCnt} 个同步推送平台）！`,
+                            `Batch-added & bound remotes (${boundCnt} platforms bound for simultaneous push)!`
+                          )
+                        );
+                        onRefreshAll();
+                      } catch (err) {
+                        onToast("error", extractErrorMessage(err));
+                      } finally {
+                        setBatchSubmitting(false);
+                      }
+                    }}
+                  >
+                    <Plus size={14} />{" "}
+                    {batchSubmitting
+                      ? tr("正在批量绑定...", "Binding...")
+                      : tr("一键添加并绑定全部平台", "Bind All Platforms")}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
         <div className="modal-footer">
           <button className="btn" onClick={onClose}>
-            关闭
+            {tr("关闭", "Close")}
           </button>
         </div>
       </div>
@@ -692,7 +1553,7 @@ export const CheckoutBranchModal: React.FC<{
   );
 };
 
-/* ==================== 4. 分支右键：推送到自定义远程分支弹窗 ==================== */
+/* ==================== 4. 分支右键：推送到单个或多个远程源弹窗 ==================== */
 export const PushBranchModal: React.FC<{
   open: boolean;
   branch: BranchInfo | null;
@@ -705,11 +1566,13 @@ export const PushBranchModal: React.FC<{
     remoteBranch: string,
     setUpstream: boolean,
     forceWithLease: boolean,
-    pushTags: boolean
+    pushTags: boolean,
+    selectedRemotes?: string[]
   ) => void;
 }> = ({ open, branch, remotes, defaultPushTags = true, onClose, onSubmit }) => {
   const { tr } = useI18n();
-  const [remote, setRemote] = useState("origin");
+  const [selectedRemotes, setSelectedRemotes] = useState<string[]>(["origin"]);
+  const [customRemoteInput, setCustomRemoteInput] = useState("origin");
   const [remoteBranch, setRemoteBranch] = useState("");
   const [setUpstream, setSetUpstream] = useState(true);
   const [forceWithLease, setForceWithLease] = useState(false);
@@ -717,11 +1580,19 @@ export const PushBranchModal: React.FC<{
 
   useEffect(() => {
     if (open && branch) {
-      const defRem =
-        remotes.find((r) => r.name === "origin")?.name ||
-        remotes[0]?.name ||
-        "origin";
-      setRemote(defRem);
+      const boundNames = remotes
+        .filter((r) => r.syncPush !== false)
+        .map((r) => r.name);
+      if (boundNames.length > 0) {
+        setSelectedRemotes(boundNames);
+      } else if (remotes.length > 0) {
+        const defRem =
+          remotes.find((r) => r.name === "origin")?.name || remotes[0].name;
+        setSelectedRemotes([defRem]);
+      } else {
+        setSelectedRemotes([]);
+        setCustomRemoteInput("origin");
+      }
       setRemoteBranch(branch.name);
       setSetUpstream(!branch.upstream);
       setForceWithLease(false);
@@ -731,17 +1602,35 @@ export const PushBranchModal: React.FC<{
 
   if (!open || !branch) return null;
 
+  const effectiveRemotes =
+    remotes.length > 0
+      ? selectedRemotes
+      : customRemoteInput.trim()
+      ? [customRemoteInput.trim()]
+      : [];
+
+  const toggleRemoteChoice = (name: string) => {
+    setSelectedRemotes((prev) =>
+      prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]
+    );
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-card"
-        style={{ width: 460 }}
+        style={{ width: 490 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <ArrowUpFromLine size={16} color="var(--accent)" />
-            <span>{tr(`推送分支 ${branch.name} 到远程`, `Push Branch ${branch.name} to Remote`)}</span>
+            <span>
+              {tr(
+                `推送分支 ${branch.name} 到远程仓库`,
+                `Push Branch ${branch.name} to Remote(s)`
+              )}
+            </span>
           </div>
           <button className="btn-ghost" onClick={onClose}>
             <X size={16} />
@@ -751,40 +1640,143 @@ export const PushBranchModal: React.FC<{
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!remote.trim() || !remoteBranch.trim()) return;
+            if (effectiveRemotes.length === 0 || !remoteBranch.trim()) return;
             onSubmit(
               branch.name,
-              remote.trim(),
+              effectiveRemotes[0],
               remoteBranch.trim(),
               setUpstream,
               forceWithLease,
-              includeTags
+              includeTags,
+              effectiveRemotes
             );
           }}
         >
           <div className="modal-body">
             <div className="form-field">
-              <label>目标远程源</label>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: 4,
+                }}
+              >
+                <label style={{ marginBottom: 0 }}>
+                  {tr(
+                    `目标远程源 (支持多选同时推送，已选 ${effectiveRemotes.length} 个)`,
+                    `Target Remote(s) (${effectiveRemotes.length} selected)`
+                  )}
+                </label>
+                {remotes.length > 1 && (
+                  <div style={{ display: "flex", gap: 5 }}>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      onClick={() =>
+                        setSelectedRemotes(
+                          remotes
+                            .filter((r) => r.syncPush !== false)
+                            .map((r) => r.name)
+                        )
+                      }
+                    >
+                      {tr("选已绑定源", "Bound")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      onClick={() => setSelectedRemotes(remotes.map((r) => r.name))}
+                    >
+                      {tr("全选", "All")}
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {remotes.length > 0 ? (
-                <select value={remote} onChange={(e) => setRemote(e.target.value)}>
-                  {remotes.map((r) => (
-                    <option key={r.name} value={r.name}>
-                      {r.name} ({r.fetchUrl})
-                    </option>
-                  ))}
-                </select>
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 6,
+                    maxHeight: 170,
+                    overflowY: "auto",
+                    padding: 8,
+                    borderRadius: 6,
+                    background: "var(--bg-elevated)",
+                    border: "1px solid var(--border-subtle)",
+                  }}
+                >
+                  {remotes.map((r) => {
+                    const checked = selectedRemotes.includes(r.name);
+                    const plat = inferPlatformLabel(
+                      r.pushUrl || r.fetchUrl,
+                      r.platform
+                    );
+                    return (
+                      <label
+                        key={r.name}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                          padding: "5px 8px",
+                          borderRadius: 5,
+                          cursor: "pointer",
+                          background: checked ? "var(--bg-active)" : "transparent",
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 7,
+                            minWidth: 0,
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleRemoteChoice(r.name)}
+                            style={{ accentColor: "var(--accent)" }}
+                          />
+                          <span style={{ fontWeight: 600 }}>{r.name}</span>
+                          <span className="badge badge-accent">{plat}</span>
+                          {r.syncPush !== false && (
+                            <span className="badge badge-success">
+                              {tr("已绑定", "Bound")}
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className="mono truncate"
+                          style={{
+                            fontSize: 11,
+                            color: "var(--text-muted)",
+                            maxWidth: 190,
+                          }}
+                          title={r.pushUrl || r.fetchUrl}
+                        >
+                          {r.pushUrl || r.fetchUrl}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
               ) : (
                 <input
                   type="text"
-                  value={remote}
-                  onChange={(e) => setRemote(e.target.value)}
+                  value={customRemoteInput}
+                  onChange={(e) => setCustomRemoteInput(e.target.value)}
                   placeholder="origin"
                 />
               )}
             </div>
 
             <div className="form-field">
-              <label>目标远程分支名称</label>
+              <label>{tr("目标远程分支名称", "Target Remote Branch Name")}</label>
               <input
                 type="text"
                 required
@@ -826,20 +1818,28 @@ export const PushBranchModal: React.FC<{
                 checked={forceWithLease}
                 onChange={(e) => setForceWithLease(e.target.checked)}
               />
-              安全强制推送 (--force-with-lease，用于变基或修订提交后)
+              {tr(
+                "安全强制推送 (--force-with-lease，用于变基或修订提交后)",
+                "Force push safely (--force-with-lease)"
+              )}
             </label>
           </div>
 
           <div className="modal-footer">
             <button type="button" className="btn" onClick={onClose}>
-              取消
+              {tr("取消", "Cancel")}
             </button>
             <button
               type="submit"
               className={forceWithLease ? "btn-danger" : "btn-primary"}
-              disabled={!remote.trim() || !remoteBranch.trim()}
+              disabled={effectiveRemotes.length === 0 || !remoteBranch.trim()}
             >
-              立即推送
+              {effectiveRemotes.length > 1
+                ? tr(
+                    `同时推送到 ${effectiveRemotes.length} 个远程源`,
+                    `Push to ${effectiveRemotes.length} Remotes`
+                  )
+                : tr("立即推送", "Push Now")}
             </button>
           </div>
         </form>
@@ -1294,6 +2294,7 @@ export const CreatePullRequestModal: React.FC<{
   repoPath: string;
   sourceBranch: string | null;
   branches: BranchInfo[];
+  remotes?: RemoteInfo[];
   onClose: () => void;
   onPushFirstAndOpen: (
     sourceBranch: string,
@@ -1306,11 +2307,13 @@ export const CreatePullRequestModal: React.FC<{
   repoPath,
   sourceBranch,
   branches,
+  remotes = [],
   onClose,
   onPushFirstAndOpen,
   onToast,
 }) => {
   const { tr } = useI18n();
+  const [chosenRemote, setChosenRemote] = useState("");
   const [targetBranch, setTargetBranch] = useState("");
   const [prInfo, setPrInfo] = useState<PullRequestInfo | null>(null);
   const [errText, setErrText] = useState("");
@@ -1318,10 +2321,14 @@ export const CreatePullRequestModal: React.FC<{
   useEffect(() => {
     if (!open || !repoPath || !sourceBranch) return;
     setErrText("");
+    const querySrc = chosenRemote ? `${chosenRemote}::${sourceBranch}` : sourceBranch;
     gitApi
-      .getPullRequestInfo(repoPath, sourceBranch, targetBranch)
+      .getPullRequestInfo(repoPath, querySrc, targetBranch)
       .then((info) => {
         setPrInfo(info);
+        if (!chosenRemote && info.remoteName) {
+          setChosenRemote(info.remoteName);
+        }
         if (!targetBranch) {
           setTargetBranch(info.targetBranch);
         }
@@ -1330,10 +2337,11 @@ export const CreatePullRequestModal: React.FC<{
         setPrInfo(null);
         setErrText(extractErrorMessage(err));
       });
-  }, [open, repoPath, sourceBranch, targetBranch]);
+  }, [open, repoPath, sourceBranch, targetBranch, chosenRemote]);
 
   useEffect(() => {
     if (!open) {
+      setChosenRemote("");
       setTargetBranch("");
       setPrInfo(null);
       setErrText("");
@@ -1409,6 +2417,22 @@ export const CreatePullRequestModal: React.FC<{
                   </select>
                 </div>
               </div>
+
+              {remotes.length > 1 && (
+                <div className="form-field">
+                  <label>{tr("选择目标代码托管平台远程源", "Target Remote Platform")}</label>
+                  <select
+                    value={chosenRemote || prInfo.remoteName}
+                    onChange={(e) => setChosenRemote(e.target.value)}
+                  >
+                    {remotes.map((r) => (
+                      <option key={r.name} value={r.name}>
+                        {r.name} · {inferPlatformLabel(r.pushUrl || r.fetchUrl, r.platform)} ({r.pushUrl || r.fetchUrl})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="form-field">
                 <label>
@@ -1573,9 +2597,11 @@ export const PushRejectedModal: React.FC<{
     }
 
     try {
+      // 拉取合并后本地产生了最新整合提交，若分支同名则一并同步到所有已绑定的多平台远程源，确保多端提交完全一致
+      const syncAllBound = info.localBranch === info.remoteBranch;
       await gitApi.push(repoPath, {
-        remote: info.remote,
-        branch: `${info.localBranch}:${info.remoteBranch}`,
+        remote: syncAllBound ? "" : info.remote,
+        branch: syncAllBound ? info.localBranch : `${info.localBranch}:${info.remoteBranch}`,
         setUpstream: true,
         forceWithLease: false,
         pushTags,

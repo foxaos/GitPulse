@@ -169,7 +169,10 @@ func (c *CredentialStore) GetExact(repoPath string, remoteName string) *GitAuth 
 	return nil
 }
 
-// Resolve 自动解析某次网络命令应使用的认证信息（优先精确匹配仓库远程源，其次匹配仓库内其他远程或同域名凭证）
+// Resolve 自动解析某次网络命令应使用的认证信息：
+// 1. 优先精确匹配 (repoPath + remoteName) 专属凭证（保障多平台绑定如 GitHub + Gitee + GitLab 各自使用独立账号令牌）；
+// 2. 若指定了远程 HTTP/HTTPS URL，按同域名 (scheme://host) 匹配已存凭证，严禁将平台 A 的令牌误发给平台 B；
+// 3. 仅当未指明具体远程 URL 时（如通用无 URL 上下文），才回退同仓库默认远程凭证。
 func (c *CredentialStore) Resolve(repoPath string, remoteName string, remoteURL string) *GitAuth {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -183,6 +186,24 @@ func (c *CredentialStore) Resolve(repoPath string, remoteName string, remoteURL 
 		}
 	}
 
+	if hostKey := extractHostKey(remoteURL); hostKey != "" {
+		if auth, ok := c.data.ByHost[hostKey]; ok {
+			if auth.Username != "" || auth.Password != "" {
+				cp := auth
+				return &cp
+			}
+		}
+		// 已知目标域名但无该域名凭证（例如同仓库下 origin 为私有 Gitee，github 为公开/SSH 或其他平台）：
+		// 绝不将其他域名的密码串发过去，避免跨平台凭证泄露与 401 报错
+		return nil
+	}
+
+	// SSH 或本地路径不需要注入 HTTP Basic 凭证
+	trimmedURL := strings.TrimSpace(remoteURL)
+	if trimmedURL != "" && !strings.HasPrefix(trimmedURL, "http://") && !strings.HasPrefix(trimmedURL, "https://") {
+		return nil
+	}
+
 	if repoPath != "" {
 		if auth, ok := c.data.ByRepoRemote[makeRepoRemoteKey(repoPath, "origin")]; ok {
 			if auth.Username != "" || auth.Password != "" {
@@ -193,15 +214,6 @@ func (c *CredentialStore) Resolve(repoPath string, remoteName string, remoteURL 
 		prefix := strings.ToLower(filepath.ToSlash(filepath.Clean(strings.TrimSpace(repoPath)))) + "::"
 		for k, auth := range c.data.ByRepoRemote {
 			if strings.HasPrefix(k, prefix) && (auth.Username != "" || auth.Password != "") {
-				cp := auth
-				return &cp
-			}
-		}
-	}
-
-	if hostKey := extractHostKey(remoteURL); hostKey != "" {
-		if auth, ok := c.data.ByHost[hostKey]; ok {
-			if auth.Username != "" || auth.Password != "" {
 				cp := auth
 				return &cp
 			}

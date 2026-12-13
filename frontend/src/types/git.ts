@@ -225,9 +225,42 @@ export interface RemoteInfo {
   name: string;
   fetchUrl: string;
   pushUrl: string;
+  pushUrls?: string[];
   username: string;
   hasPassword: boolean;
   authMode: "https-auth" | "https-anon" | "ssh" | string;
+  platform?: string;
+  syncPush?: boolean;
+}
+
+export interface RemoteBindInput {
+  name: string;
+  url: string;
+  username: string;
+  password: string;
+  syncPush: boolean;
+}
+
+export interface RemotePushDetail {
+  remote: string;
+  platform: string;
+  pushUrl: string;
+  localBranch: string;
+  remoteBranch: string;
+  success: boolean;
+  output: string;
+  error?: string;
+  nonFastForward?: boolean;
+  durationMs: number;
+}
+
+export interface MultiPushResult {
+  localBranch: string;
+  total: number;
+  succeeded: number;
+  failed: number;
+  summary: string;
+  results: RemotePushDetail[];
 }
 
 export interface StashInfo {
@@ -353,11 +386,13 @@ export interface PullOptions {
 
 export interface PushOptions {
   remote: string;
+  remotes?: string[];
   branch: string;
   setUpstream: boolean;
   forceWithLease: boolean;
   pushTags: boolean;
   skipTags?: boolean;
+  singleRemote?: boolean;
 }
 
 export interface LogQueryOptions {

@@ -671,7 +671,10 @@ export const App: React.FC = () => {
         },
         {
           id: "act:remote-auth",
-          title: "远程源地址与私有库账号密码配置...",
+          title: tr(
+            "多远程源绑定与多平台同步推送配置 (同时推送到 GitHub / Gitee / GitLab)...",
+            "Bind Multiple Remotes & Multi-Platform Simultaneous Push..."
+          ),
           category: "远程同步",
           run: () => {
             setShowPalette(false);
@@ -947,24 +950,28 @@ export const App: React.FC = () => {
                 "已取消全部已暂存文件"
               )
             }
-            onPush={() =>
-              runRepoTask(
-                async () => {
-                  if (activeRepo)
-                    await gitApi.push(activeRepo.path, {
-                      remote: "",
-                      branch: "",
-                      setUpstream: false,
-                      forceWithLease: false,
-                      pushTags,
-                      skipTags: !pushTags,
-                    });
-                },
-                pushTags && tags.length > 0
-                  ? tr("推送成功（已同步所有本地标签）！", "Pushed branch and tags successfully!")
-                  : tr("推送成功！", "Pushed successfully!")
-              )
-            }
+            onPush={() => {
+              const boundList = remotes.filter((r) => r.syncPush !== false);
+              let okMsg = "";
+              runRepoTask(async () => {
+                if (!activeRepo) return;
+                const out = await gitApi.push(activeRepo.path, {
+                  remote: "",
+                  branch: "",
+                  setUpstream: false,
+                  forceWithLease: false,
+                  pushTags,
+                  skipTags: !pushTags,
+                });
+                okMsg =
+                  boundList.length > 1 && out
+                    ? out
+                    : pushTags && tags.length > 0
+                    ? tr("推送成功（已同步所有本地标签）！", "Pushed branch and tags successfully!")
+                    : tr("推送成功！", "Pushed successfully!");
+                addToast("success", okMsg);
+              });
+            }}
             pushTags={pushTags}
             tagsCount={tags.length}
             onTogglePushTags={() => setPushTags((v) => !v)}
@@ -1000,6 +1007,27 @@ export const App: React.FC = () => {
                 },
                 tr("安全强推完成！", "Force-pushed with lease successfully!")
               );
+            }}
+            onToggleRemoteSyncPush={async (remoteName, enabled) => {
+              if (!activeRepo) return;
+              try {
+                await gitApi.setRemoteSyncPush(activeRepo.path, remoteName, enabled);
+                addToast(
+                  "success",
+                  enabled
+                    ? tr(
+                        `已绑定远程源 ${remoteName} 参与多源同时推送`,
+                        `Bound "${remoteName}" for simultaneous push`
+                      )
+                    : tr(
+                        `已取消远程源 ${remoteName} 的多源同时推送绑定`,
+                        `Unbound "${remoteName}" from simultaneous push`
+                      )
+                );
+                await refreshActiveRepo();
+              } catch (err) {
+                addToast("error", extractErrorMessage(err));
+              }
             }}
             onOpenRemoteConfig={() => setShowRemoteConfigModal(true)}
             onOpenStashModal={() => {
@@ -1291,10 +1319,28 @@ export const App: React.FC = () => {
                           forceWithLease: false,
                           pushTags,
                           skipTags: !pushTags,
+                          singleRemote: true,
                         });
                       },
                       `已推送到 ${rem}/${rBr}`
                     )
+                  }
+                  onPushBranchToMultipleRemotes={(localBranch, targetRemotes) =>
+                    runRepoTask(async () => {
+                      const out = await gitApi.push(activeRepo.path, {
+                        remote: "",
+                        remotes: targetRemotes,
+                        branch: localBranch,
+                        setUpstream: true,
+                        forceWithLease: false,
+                        pushTags,
+                        skipTags: !pushTags,
+                      });
+                      addToast(
+                        "success",
+                        out || `已将 ${localBranch} 同时推送到 ${targetRemotes.join("、")}`
+                      );
+                    })
                   }
                   onOpenCustomPushModal={(b) => setCustomPushBranch(b)}
                   onSetUpstream={(localBranch, upstream) =>
@@ -1638,7 +1684,10 @@ export const App: React.FC = () => {
                   repoState={status?.state || "NORMAL"}
                   branches={branches}
                   remotes={remotes}
+                  currentBranch={status?.currentBranch || ""}
+                  pushTags={pushTags}
                   initialSection={toolboxSection}
+                  onOpenRemoteModal={() => setShowRemoteConfigModal(true)}
                   onRefreshAll={refreshActiveRepo}
                   onImportWorktreeAsRepo={async (dirPath) => {
                     try {
@@ -1724,12 +1773,15 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* 远程源与账号密码快捷配置弹窗 */}
+      {/* 远程源管理、多平台同时推送绑定与账号密码配置弹窗 */}
       {activeRepo && (
         <RemoteConfigModal
           open={showRemoteConfigModal}
           repoPath={activeRepo.path}
           remotes={remotes}
+          currentBranch={status?.currentBranch || ""}
+          pushTags={pushTags}
+          onPushRejected={tryHandlePushRejected}
           onClose={() => setShowRemoteConfigModal(false)}
           onRefreshAll={refreshActiveRepo}
           onToast={addToast}
@@ -1758,22 +1810,37 @@ export const App: React.FC = () => {
         remotes={remotes}
         defaultPushTags={pushTags}
         onClose={() => setCustomPushBranch(null)}
-        onSubmit={(localBr, rem, remBr, setUp, forceLease, includeTags) => {
+        onSubmit={(
+          localBr,
+          rem,
+          remBr,
+          setUp,
+          forceLease,
+          includeTags,
+          selectedRemotes
+        ) => {
           setCustomPushBranch(null);
           if (!activeRepo) return;
-          runRepoTask(
-            async () => {
-              await gitApi.push(activeRepo.path, {
-                remote: rem,
-                branch: `${localBr}:${remBr}`,
-                setUpstream: setUp,
-                forceWithLease: forceLease,
-                pushTags: includeTags,
-                skipTags: !includeTags,
-              });
-            },
-            `已推送 ${localBr} 到 ${rem}/${remBr}`
-          );
+          const multiTargets =
+            selectedRemotes && selectedRemotes.length > 1 ? selectedRemotes : undefined;
+          runRepoTask(async () => {
+            const out = await gitApi.push(activeRepo.path, {
+              remote: multiTargets ? "" : rem,
+              remotes: multiTargets,
+              branch: `${localBr}:${remBr}`,
+              setUpstream: setUp,
+              forceWithLease: forceLease,
+              pushTags: includeTags,
+              skipTags: !includeTags,
+              singleRemote: !multiTargets,
+            });
+            addToast(
+              "success",
+              multiTargets
+                ? out || `已同时推送 ${localBr} 到 ${multiTargets.join("、")}`
+                : `已推送 ${localBr} 到 ${rem}/${remBr}`
+            );
+          });
         }}
       />
 
@@ -1828,6 +1895,7 @@ export const App: React.FC = () => {
           repoPath={activeRepo.path}
           sourceBranch={prSourceBranch}
           branches={branches}
+          remotes={remotes}
           onClose={() => setPrSourceBranch(null)}
           onPushFirstAndOpen={(srcBranch, remName, createUrl) => {
             setPrSourceBranch(null);

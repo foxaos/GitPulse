@@ -36,6 +36,7 @@ interface BranchExplorerProps {
     remoteBranch: string,
     setUpstream: boolean
   ) => void;
+  onPushBranchToMultipleRemotes?: (localBranch: string, remotes: string[]) => void;
   onOpenCustomPushModal: (branch: BranchInfo) => void;
   onSetUpstream: (localBranch: string, upstream: string) => void;
   onCompareWithCurrent: (targetBranch: string) => void;
@@ -73,6 +74,7 @@ export const BranchExplorer: React.FC<BranchExplorerProps> = ({
   onPullTrackedBranch,
   onPushTrackedBranch,
   onPushBranchToRemote,
+  onPushBranchToMultipleRemotes,
   onOpenCustomPushModal,
   onSetUpstream,
   onCompareWithCurrent,
@@ -378,6 +380,31 @@ export const BranchExplorer: React.FC<BranchExplorerProps> = ({
           </span>
         </button>
 
+        {/* 6a. 当绑定了多个同步推送远程源时，支持一键同时推送到全部绑定平台 */}
+        {!isRemote && remotes.filter((r) => r.syncPush !== false).length > 1 && onPushBranchToMultipleRemotes && (
+          <button
+            className="context-menu-item"
+            onMouseEnter={() => setActiveSubmenu(null)}
+            onClick={() => {
+              const targets = remotes
+                .filter((r) => r.syncPush !== false)
+                .map((r) => r.name);
+              closeMenu();
+              onPushBranchToMultipleRemotes(b.name, targets);
+            }}
+          >
+            <span>
+              {tr(
+                `同时推送到 ${remotes.filter((r) => r.syncPush !== false).length} 个绑定平台 (${remotes
+                  .filter((r) => r.syncPush !== false)
+                  .map((r) => r.name)
+                  .join("、")})`,
+                `Push to ${remotes.filter((r) => r.syncPush !== false).length} Bound Remotes`
+              )}
+            </span>
+          </button>
+        )}
+
         {/* 6. 推送到远程分支（未跟踪时一键推送并自动绑定上游） */}
         <button
           className="context-menu-item"
@@ -675,9 +702,14 @@ export const BranchExplorer: React.FC<BranchExplorerProps> = ({
                   e.stopPropagation();
                   onOpenRemotesSettings();
                 }}
-                title="配置远程源地址及私有库账号密码 (git remote)"
+                title="绑定多个远程仓库源实现多平台同时推送，并配置各平台账号令牌 (git remote)"
               >
-                {tr("配置账号", "Auth")}
+                {remotes.filter((r) => r.syncPush !== false).length > 1
+                  ? tr(
+                      `同步 ${remotes.filter((r) => r.syncPush !== false).length} 源`,
+                      `Sync ${remotes.filter((r) => r.syncPush !== false).length}`
+                    )
+                  : tr("多源绑定", "Bind")}
               </button>
               <span className="badge badge-neutral">{remoteBranches.length}</span>
             </div>

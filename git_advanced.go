@@ -192,6 +192,28 @@ func (s *GitService) CreateTag(repoPath string, tagName string, targetRef string
 	return out, nil
 }
 
+func (s *GitService) resolveTargetRemotesForTagOp(repoPath string, remote string) ([]string, error) {
+	trimmed := strings.TrimSpace(remote)
+	if trimmed == "" || trimmed == "--bound" {
+		bound, err := s.GetBoundPushRemotes(repoPath)
+		if err == nil && len(bound) > 0 {
+			if len(bound) > 1 || (s.remoteBinds != nil && s.remoteBinds.HasExplicitBinding(repoPath)) {
+				return bound, nil
+			}
+		}
+		rem, rErr := s.resolvePreferredRemote(repoPath, "")
+		if rErr != nil {
+			return nil, rErr
+		}
+		return []string{rem}, nil
+	}
+	rem, rErr := s.resolvePreferredRemote(repoPath, trimmed)
+	if rErr != nil {
+		return nil, rErr
+	}
+	return []string{rem}, nil
+}
+
 func (s *GitService) DeleteTag(repoPath string, tagName string, deleteRemote bool, remote string) (string, error) {
 	if err := validateRepoPath(repoPath); err != nil {
 		return "", err
@@ -205,36 +227,36 @@ func (s *GitService) DeleteTag(repoPath string, tagName string, deleteRemote boo
 		return out, err
 	}
 	if deleteRemote {
-		rem, rErr := s.resolvePreferredRemote(repoPath, remote)
+		rems, rErr := s.resolveTargetRemotesForTagOp(repoPath, remote)
 		if rErr != nil {
 			return out, rErr
 		}
-		pOut, pErr := s.runner.RunNetwork(repoPath, "push", rem, ":refs/tags/"+name)
-		return out + "\n" + pOut, formatFriendlyGitSyncError("push", pErr)
+		var outs []string
+		outs = append(outs, strings.TrimSpace(out))
+		var errs []string
+		for _, rem := range rems {
+			pOut, pErr := s.runner.RunNetwork(repoPath, "push", rem, ":refs/tags/"+name)
+			if strings.TrimSpace(pOut) != "" {
+				outs = append(outs, fmt.Sprintf("[%s] %s", rem, strings.TrimSpace(pOut)))
+			}
+			if pErr != nil {
+				errs = append(errs, fmt.Sprintf("[%s] %s", rem, formatFriendlyGitSyncError("push", pErr).Error()))
+			}
+		}
+		if len(errs) > 0 {
+			return strings.Join(outs, "\n"), errors.New(strings.Join(errs, "\n"))
+		}
+		return strings.Join(outs, "\n"), nil
 	}
 	return out, nil
 }
 
-func (s *GitService) PushTag(repoPath string, remote string, tagName string) (string, error) {
-	if err := validateRepoPath(repoPath); err != nil {
-		return "", err
-	}
-	rem, rErr := s.resolvePreferredRemote(repoPath, remote)
-	if rErr != nil {
-		return "", rErr
-	}
-	t := strings.TrimSpace(tagName)
+func (s *GitService) pushTagToSingleRemote(repoPath string, rem string, t string) (string, error) {
 	if t == "--tags" || t == "" {
-		if !s.hasLocalTags(repoPath) {
-			return "当前仓库暂无本地标签可推送", nil
-		}
 		out, err := s.runner.RunNetwork(repoPath, "push", rem, "--tags")
 		return out, formatFriendlyGitSyncError("push", err)
 	}
 	if t == "+--tags" || t == "--force-tags" {
-		if !s.hasLocalTags(repoPath) {
-			return "当前仓库暂无本地标签可推送", nil
-		}
 		out, err := s.runner.RunNetwork(repoPath, "push", "--force", rem, "--tags")
 		return out, formatFriendlyGitSyncError("push", err)
 	}
@@ -250,7 +272,61 @@ func (s *GitService) PushTag(repoPath string, remote string, tagName string) (st
 	return out, formatFriendlyGitSyncError("push", err)
 }
 
+func (s *GitService) PushTag(repoPath string, remote string, tagName string) (string, error) {
+	if err := validateRepoPath(repoPath); err != nil {
+		return "", err
+	}
+	t := strings.TrimSpace(tagName)
+	if (t == "--tags" || t == "" || t == "+--tags" || t == "--force-tags") && !s.hasLocalTags(repoPath) {
+		return "当前仓库暂无本地标签可推送", nil
+	}
+
+	rems, rErr := s.resolveTargetRemotesForTagOp(repoPath, remote)
+	if rErr != nil {
+		return "", rErr
+	}
+	if len(rems) == 1 {
+		return s.pushTagToSingleRemote(repoPath, rems[0], t)
+	}
+
+	var outs []string
+	var okRems []string
+	var errMsgs []string
+	for _, rem := range rems {
+		out, pErr := s.pushTagToSingleRemote(repoPath, rem, t)
+		if strings.TrimSpace(out) != "" {
+			outs = append(outs, fmt.Sprintf("[%s] %s", rem, strings.TrimSpace(out)))
+		}
+		if pErr == nil {
+			okRems = append(okRems, rem)
+		} else {
+			errMsgs = append(errMsgs, fmt.Sprintf("[%s] %s", rem, pErr.Error()))
+		}
+	}
+	if len(errMsgs) > 0 {
+		prefix := ""
+		if len(okRems) > 0 {
+			prefix = fmt.Sprintf("已推送标签至 [%s]，部分远程源失败：\n", strings.Join(okRems, "、"))
+		}
+		return strings.Join(outs, "\n"), errors.New(prefix + strings.Join(errMsgs, "\n"))
+	}
+	summary := fmt.Sprintf("已将标签同步推送到 %d 个绑定远程源 (%s)", len(okRems), strings.Join(okRems, "、"))
+	if len(outs) > 0 {
+		return summary + "\n" + strings.Join(outs, "\n"), nil
+	}
+	return summary, nil
+}
+
 // ==================== 远程仓库源管理与账号密码配置 (git remote) ====================
+
+func appendUniqueURL(list []string, target string) []string {
+	for _, item := range list {
+		if item == target {
+			return list
+		}
+	}
+	return append(list, target)
+}
 
 func (s *GitService) ListRemotes(repoPath string) ([]RemoteInfo, error) {
 	if err := validateRepoPath(repoPath); err != nil {
@@ -285,7 +361,10 @@ func (s *GitService) ListRemotes(repoPath string) ([]RemoteInfo, error) {
 			order = append(order, name)
 		}
 		if kind == "push" {
-			item.PushURL = u
+			if len(item.PushURLs) == 0 {
+				item.PushURL = u
+			}
+			item.PushURLs = appendUniqueURL(item.PushURLs, u)
 		} else {
 			item.FetchURL = u
 			if item.PushURL == "" {
@@ -294,9 +373,24 @@ func (s *GitService) ListRemotes(repoPath string) ([]RemoteInfo, error) {
 		}
 	}
 
+	primaryDefault := s.pickPrimaryDefaultRemoteName(repoPath, order)
+	var boundList []string
+	if s.remoteBinds != nil {
+		boundList = s.remoteBinds.ResolveBoundRemotes(repoPath, order, primaryDefault)
+	} else if len(order) > 0 {
+		boundList = []string{primaryDefault}
+	}
+	boundSet := make(map[string]bool, len(boundList))
+	for _, bName := range boundList {
+		boundSet[bName] = true
+	}
+
 	res := make([]RemoteInfo, 0, len(order))
 	for _, k := range order {
 		item := remoteMap[k]
+		if len(item.PushURLs) == 0 && item.PushURL != "" {
+			item.PushURLs = []string{item.PushURL}
+		}
 		var auth *GitAuth
 		if s.creds != nil {
 			auth = s.creds.GetExact(repoPath, item.Name)
@@ -311,7 +405,13 @@ func (s *GitService) ListRemotes(repoPath string) ([]RemoteInfo, error) {
 				item.HasPassword = hasPass
 			}
 		}
-		item.AuthMode = detectRemoteAuthMode(item.FetchURL, auth)
+		targetURL := item.PushURL
+		if targetURL == "" {
+			targetURL = item.FetchURL
+		}
+		item.AuthMode = detectRemoteAuthMode(targetURL, auth)
+		item.Platform = detectRemotePlatform(targetURL)
+		item.SyncPush = boundSet[item.Name]
 		res = append(res, *item)
 	}
 	return res, nil
@@ -450,6 +550,9 @@ func (s *GitService) RenameRemote(repoPath string, oldName string, newName strin
 	if s.creds != nil {
 		s.creds.RenameRemote(repoPath, oldTrim, newTrim)
 	}
+	if s.remoteBinds != nil {
+		s.remoteBinds.RenameRemote(repoPath, oldTrim, newTrim)
+	}
 	return nil
 }
 
@@ -463,6 +566,9 @@ func (s *GitService) RemoveRemote(repoPath string, name string) error {
 	}
 	if s.creds != nil {
 		_ = s.creds.Delete(repoPath, rName)
+	}
+	if s.remoteBinds != nil {
+		s.remoteBinds.RemoveRemote(repoPath, rName)
 	}
 	return nil
 }

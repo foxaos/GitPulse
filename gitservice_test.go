@@ -967,3 +967,210 @@ func TestExportReleaseNotesFile(t *testing.T) {
 		t.Fatalf("exported content mismatch: got %q", string(raw))
 	}
 }
+
+func TestMultiRemoteBindAndSimultaneousPush(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+
+	execPathOut, err := exec.Command("git", "--exec-path").Output()
+	if err != nil {
+		t.Skip("git --exec-path unavailable")
+	}
+	httpBackendBin := filepath.Join(strings.TrimSpace(string(execPathOut)), "git-http-backend")
+	if _, statErr := os.Stat(httpBackendBin); statErr != nil {
+		t.Skip("git-http-backend binary not present")
+	}
+
+	// 启动具有独立账号密码校验的模拟远程平台服务器（平台 A 与平台 B 账号密码完全不同，串发凭证必报 401）
+	startPrivateGitPlatform := func(repoSlug string, wantUser string, wantPass string) (*httptest.Server, string) {
+		rootDir := t.TempDir()
+		bareDir := filepath.Join(rootDir, repoSlug)
+		if out, err := exec.Command("git", "init", "--bare", "--initial-branch=main", bareDir).CombinedOutput(); err != nil {
+			t.Fatalf("init bare %s failed: %v %s", repoSlug, err, string(out))
+		}
+		if out, err := exec.Command("git", "-C", bareDir, "config", "http.receivepack", "true").CombinedOutput(); err != nil {
+			t.Fatalf("enable receivepack failed: %v %s", err, string(out))
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			u, p, ok := r.BasicAuth()
+			if !ok || u != wantUser || p != wantPass {
+				w.Header().Set("WWW-Authenticate", `Basic realm="Platform Git"`)
+				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				return
+			}
+			handler := &cgi.Handler{
+				Path: httpBackendBin,
+				Env: []string{
+					"GIT_PROJECT_ROOT=" + rootDir,
+					"GIT_HTTP_EXPORT_ALL=1",
+					"REMOTE_USER=" + u,
+				},
+			}
+			handler.ServeHTTP(w, r.Clone(r.Context()))
+		}))
+		t.Cleanup(srv.Close)
+		return srv, bareDir
+	}
+
+	srvGitHub, bareGitHub := startPrivateGitPlatform("app-github.git", "gh_alice", "ghp_TokenGitHub_111")
+	srvGitee, bareGitee := startPrivateGitPlatform("app-gitee.git", "gitee_alice", "gitee_TokenGitee_222")
+	bareBackup := filepath.Join(t.TempDir(), "app-backup.git")
+	if out, err := exec.Command("git", "init", "--bare", "--initial-branch=main", bareBackup).CombinedOutput(); err != nil {
+		t.Fatalf("init bareBackup failed: %v %s", err, string(out))
+	}
+
+	svc := NewGitService()
+	localRepo := filepath.Join(t.TempDir(), "multi-platform-app")
+	if _, err := svc.InitRepository(InitOptions{
+		Path:          localRepo,
+		DefaultBranch: "main",
+		CreateReadme:  true,
+		InitialCommit: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = svc.SetGitConfig(localRepo, "local", "user.name", "Alice")
+	_ = svc.SetGitConfig(localRepo, "local", "user.email", "alice@multi.local")
+	_ = svc.StageAll(localRepo)
+	if _, err := svc.Commit(localRepo, CommitOptions{Message: "feat: initial multi-remote project"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateTag(localRepo, "v1.0.0", "HEAD", "Initial release", false); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 批量绑定 2 个不同私有平台 + 单个追加绑定第 3 个备份源
+	remotesAfterBatch, err := svc.BatchAddRemotes(localRepo, []RemoteBindInput{
+		{
+			Name:     "github",
+			URL:      srvGitHub.URL + "/app-github.git",
+			Username: "gh_alice",
+			Password: "ghp_TokenGitHub_111",
+			SyncPush: true,
+		},
+		{
+			Name:     "gitee",
+			URL:      srvGitee.URL + "/app-gitee.git",
+			Username: "gitee_alice",
+			Password: "gitee_TokenGitee_222",
+			SyncPush: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("BatchAddRemotes failed: %v", err)
+	}
+	if len(remotesAfterBatch) != 2 {
+		t.Fatalf("expected 2 remotes after BatchAddRemotes, got %d", len(remotesAfterBatch))
+	}
+
+	remotesAll, err := svc.AddRemoteWithOptions(localRepo, "backup", bareBackup, "", "", true)
+	if err != nil || len(remotesAll) != 3 {
+		t.Fatalf("AddRemoteWithOptions failed: err=%v remotes=%+v", err, remotesAll)
+	}
+	boundNames, err := svc.GetBoundPushRemotes(localRepo)
+	if err != nil || len(boundNames) != 3 {
+		t.Fatalf("expected 3 bound remotes, got %v (err=%v)", boundNames, err)
+	}
+
+	// 2. 并发检测全部已绑定源连通性
+	probeResults, err := svc.TestBoundRemotes(localRepo)
+	if err != nil || len(probeResults) != 3 {
+		t.Fatalf("TestBoundRemotes failed: err=%v results=%+v", err, probeResults)
+	}
+	for _, pr := range probeResults {
+		if !pr.Success {
+			t.Fatalf("expected bound remote %s connectivity test to succeed, got error: %s", pr.Remote, pr.Error)
+		}
+	}
+
+	readBareHead := func(dir string, ref string) string {
+		out, err := exec.Command("git", "-C", dir, "rev-parse", ref).Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	// 3. 默认一键 Push：验证同时并发推送分支及标签到全部 3 个远程源
+	pushMsg, err := svc.Push(localRepo, PushOptions{PushTags: true})
+	if err != nil {
+		t.Fatalf("Multi-remote Push failed: %v (msg=%s)", err, pushMsg)
+	}
+	if !strings.Contains(pushMsg, "3/3") {
+		t.Fatalf("expected 3/3 multi-push summary, got: %s", pushMsg)
+	}
+
+	localHeadOut, _ := exec.Command("git", "-C", localRepo, "rev-parse", "HEAD").Output()
+	localHead := strings.TrimSpace(string(localHeadOut))
+	for name, bare := range map[string]string{"github": bareGitHub, "gitee": bareGitee, "backup": bareBackup} {
+		if got := readBareHead(bare, "refs/heads/main"); got != localHead {
+			t.Fatalf("remote %s main head mismatch: got %q, want %q", name, got, localHead)
+		}
+		if gotTag := readBareHead(bare, "refs/tags/v1.0.0^{}"); gotTag != localHead {
+			t.Fatalf("remote %s tag v1.0.0 mismatch: got %q, want %q", name, gotTag, localHead)
+		}
+	}
+
+	// 4. 验证 Commit(PushAfter: true)「提交并推送」及多平台独立凭证 Fetch(--all)
+	_ = os.WriteFile(filepath.Join(localRepo, "feature.go"), []byte("package main\n"), 0644)
+	_ = svc.StageAll(localRepo)
+	if _, err := svc.Commit(localRepo, CommitOptions{Message: "feat: sync across platforms", PushAfter: true}); err != nil {
+		t.Fatalf("Commit with PushAfter across 3 bound remotes failed: %v", err)
+	}
+	if _, err := svc.CreateTag(localRepo, "v1.1.0", "HEAD", "Multi-platform tag", true); err != nil {
+		t.Fatalf("CreateTag(pushToRemote=true) across 3 bound remotes failed: %v", err)
+	}
+	localHeadOut2, _ := exec.Command("git", "-C", localRepo, "rev-parse", "HEAD").Output()
+	localHead2 := strings.TrimSpace(string(localHeadOut2))
+	for name, bare := range map[string]string{"github": bareGitHub, "gitee": bareGitee, "backup": bareBackup} {
+		if got := readBareHead(bare, "refs/heads/main"); got != localHead2 {
+			t.Fatalf("after Commit(PushAfter), remote %s head mismatch: got %q, want %q", name, got, localHead2)
+		}
+		if gotTag := readBareHead(bare, "refs/tags/v1.1.0^{}"); gotTag != localHead2 {
+			t.Fatalf("after CreateTag(pushToRemote), remote %s tag v1.1.0 mismatch: got %q, want %q", name, gotTag, localHead2)
+		}
+	}
+
+	if _, err := svc.Fetch(localRepo, "--all", true); err != nil {
+		t.Fatalf("Fetch --all across multiple private auth hosts failed: %v", err)
+	}
+
+	// 5. 解绑 backup 后再推送：验证仅推送已绑定的 github 与 gitee，backup 保持旧版本；重命名与持久化校验
+	if _, err := svc.SetRemoteSyncPush(localRepo, "backup", false); err != nil {
+		t.Fatalf("SetRemoteSyncPush(backup, false) failed: %v", err)
+	}
+	_ = os.WriteFile(filepath.Join(localRepo, "only_two.txt"), []byte("two remotes\n"), 0644)
+	_ = svc.StageAll(localRepo)
+	if _, err := svc.Commit(localRepo, CommitOptions{Message: "feat: push to 2 bound remotes", PushAfter: true}); err != nil {
+		t.Fatalf("Commit(PushAfter) to 2 bound remotes failed: %v", err)
+	}
+	localHeadOut3, _ := exec.Command("git", "-C", localRepo, "rev-parse", "HEAD").Output()
+	localHead3 := strings.TrimSpace(string(localHeadOut3))
+	if readBareHead(bareGitHub, "refs/heads/main") != localHead3 || readBareHead(bareGitee, "refs/heads/main") != localHead3 {
+		t.Fatalf("expected github & gitee updated to %s", localHead3)
+	}
+	if readBareHead(bareBackup, "refs/heads/main") != localHead2 {
+		t.Fatalf("expected unbound backup to remain at %s, got %s", localHead2, readBareHead(bareBackup, "refs/heads/main"))
+	}
+
+	// 重命名 gitee -> gitee-mirror 并重启新 GitService 实例校验绑定持久化
+	if err := svc.RenameRemote(localRepo, "gitee", "gitee-mirror"); err != nil {
+		t.Fatalf("RenameRemote failed: %v", err)
+	}
+	svcReloaded := NewGitService()
+	reloadedBound, err := svcReloaded.GetBoundPushRemotes(localRepo)
+	if err != nil || strings.Join(reloadedBound, ",") != "gitee-mirror,github" {
+		t.Fatalf("expected persisted bound remotes 'github,gitee-mirror', got %v (err=%v)", reloadedBound, err)
+	}
+
+	// 安全检查：确保两个平台的密码/Token 均未泄露在审计日志中
+	for _, entry := range svc.GetCommandLogs() {
+		if strings.Contains(entry.Command, "ghp_TokenGitHub_111") ||
+			strings.Contains(entry.Output, "ghp_TokenGitHub_111") ||
+			strings.Contains(entry.Command, "gitee_TokenGitee_222") ||
+			strings.Contains(entry.Output, "gitee_TokenGitee_222") {
+			t.Fatalf("SECURITY LEAK in multi-remote logs: %+v", entry)
+		}
+	}
+}

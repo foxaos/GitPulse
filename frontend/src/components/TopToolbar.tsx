@@ -61,6 +61,7 @@ interface TopToolbarProps {
   onTogglePushTags: () => void;
   onPushAllTags: () => void;
   onForcePush: () => void;
+  onToggleRemoteSyncPush?: (remoteName: string, enabled: boolean) => void;
   onOpenRemoteConfig: () => void;
   onOpenStashModal: () => void;
   onRefresh: () => void;
@@ -101,6 +102,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onTogglePushTags,
   onPushAllTags,
   onForcePush,
+  onToggleRemoteSyncPush,
   onOpenRemoteConfig,
   onOpenStashModal,
   onRefresh,
@@ -145,6 +147,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   }, [pushMenuOpen]);
 
   const localBranches = branches.filter((b) => !b.isRemote);
+  const boundRemotes = remotes.filter((r) => r.syncPush !== false);
+  const boundNamesText = boundRemotes.map((r) => r.name).join(", ");
   const stagedCount = status ? status.staged.length : 0;
   const unstagedCount = status ? status.unstaged.length + status.untracked.length : 0;
   const totalChanges = status
@@ -532,7 +536,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 onClick={onPush}
                 disabled={busy}
                 title={
-                  pushTags
+                  boundRemotes.length > 1
+                    ? tr(
+                        `多平台同时推送：将当前分支${pushTags ? "及标签" : ""}并发推送到 ${boundRemotes.length} 个已绑定远程源 (${boundNamesText})`,
+                        `Simultaneous multi-remote push to ${boundRemotes.length} bound remotes (${boundNamesText})`
+                      )
+                    : pushTags
                     ? tr(
                         "推送当前分支并同步所有本地标签到远程仓库 (git push --tags，新分支自动绑定上游 -u)",
                         "Push current branch and all local tags to remote (git push --tags, auto-sets upstream -u)"
@@ -550,6 +559,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                   </span>
                 ) : (
                   <span>Push</span>
+                )}
+                {boundRemotes.length > 1 && (
+                  <span
+                    className="badge"
+                    style={{ background: "rgba(255,255,255,0.24)", color: "#fff" }}
+                    title={tr(
+                      `已绑定 ${boundRemotes.length} 个远程平台同时推送: ${boundNamesText}`,
+                      `Bound to ${boundRemotes.length} remotes: ${boundNamesText}`
+                    )}
+                  >
+                    {tr(`×${boundRemotes.length}源`, `×${boundRemotes.length}`)}
+                  </span>
                 )}
                 {status.ahead > 0 && (
                   <span
@@ -604,7 +625,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                     }}
                   >
                     <span>
-                      {pushTags
+                      {boundRemotes.length > 1
+                        ? tr(
+                            `同时推送到 ${boundRemotes.length} 个已绑定源 (${boundNamesText})`,
+                            `Push Simultaneously to ${boundRemotes.length} Remotes (${boundNamesText})`
+                          )
+                        : pushTags
                         ? tr("推送当前分支及所有标签 (--tags)", "Push Branch & All Tags (--tags)")
                         : tr("仅推送当前分支 (git push)", "Push Current Branch Only")}
                     </span>
@@ -612,6 +638,69 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                       <span className="badge badge-accent">↑{status.ahead}</span>
                     )}
                   </button>
+                  {remotes.length > 1 && (
+                    <>
+                      <div className="context-menu-sep" />
+                      <div
+                        style={{
+                          padding: "4px 11px",
+                          fontSize: 11,
+                          fontWeight: 600,
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        {tr(
+                          "多平台同步推送绑定目标 (点击可切换)：",
+                          "Bound Remotes for Simultaneous Push:"
+                        )}
+                      </div>
+                      {remotes.map((r) => {
+                        const isBound = r.syncPush !== false;
+                        return (
+                          <button
+                            key={r.name}
+                            className="context-menu-item"
+                            onClick={() => {
+                              if (onToggleRemoteSyncPush) {
+                                onToggleRemoteSyncPush(r.name, !isBound);
+                              }
+                            }}
+                          >
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                              {isBound ? (
+                                <Check size={13} color="var(--success)" />
+                              ) : (
+                                <span style={{ width: 13, display: "inline-block" }} />
+                              )}
+                              <span>{r.name}</span>
+                            </span>
+                            <span className="badge badge-neutral">
+                              {r.platform || "Git"}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </>
+                  )}
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setPushMenuOpen(false);
+                      onOpenRemoteConfig();
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <Globe size={12} color="var(--accent)" />
+                      {tr(
+                        "绑定更多远程平台 / 管理同步源...",
+                        "Bind Multiple Remotes / Manage Sync..."
+                      )}
+                    </span>
+                    <span className="badge badge-accent">
+                      {boundRemotes.length}/{remotes.length}
+                    </span>
+                  </button>
+                  <div className="context-menu-sep" />
                   <button
                     className="context-menu-item"
                     onClick={() => {
@@ -686,14 +775,20 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               onClick={onOpenRemoteConfig}
               disabled={busy}
               title={tr(
-                "配置远程仓库源地址及私有库账号密码 (git remote)",
-                "Configure Remote URLs & Credentials (git remote)"
+                "管理多个远程仓库源绑定、多平台同时推送及私有库账号密码 (git remote)",
+                "Bind Multiple Remotes for Simultaneous Push & Manage Credentials (git remote)"
               )}
             >
               <Globe size={13} color="var(--accent)" />
               <span>{tr("远程源", "Remotes")}</span>
-              {remotes.length > 0 && (
-                <span className="badge badge-neutral">{remotes.length}</span>
+              {boundRemotes.length > 1 ? (
+                <span className="badge badge-success">
+                  {tr(`同步 ${boundRemotes.length}`, `Sync ${boundRemotes.length}`)}
+                </span>
+              ) : (
+                remotes.length > 0 && (
+                  <span className="badge badge-neutral">{remotes.length}</span>
+                )
               )}
             </button>
           </>

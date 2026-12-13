@@ -1253,16 +1253,43 @@ func (s *GitService) Commit(repoPath string, opts CommitOptions) (string, error)
 	return out, nil
 }
 
-// Fetch 抓取远程更新（默认 --all --prune --tags）
+// Fetch 抓取远程更新（当绑定了多个远程平台源时逐源独立注入各自认证令牌抓取，防止单进程 --all 跨平台凭证冲突）
 func (s *GitService) Fetch(repoPath string, remote string, prune bool) (string, error) {
 	if err := validateRepoPath(repoPath); err != nil {
 		return "", err
 	}
+	trimmed := strings.TrimSpace(remote)
+	if trimmed == "" || trimmed == "--all" {
+		remotes, err := s.ListRemotes(repoPath)
+		if err == nil && len(remotes) > 1 {
+			var outs []string
+			var errs []string
+			for _, r := range remotes {
+				args := []string{"fetch", r.Name}
+				if prune {
+					args = append(args, "--prune")
+				}
+				args = append(args, "--tags")
+				out, fErr := s.runner.RunNetwork(repoPath, args...)
+				if strings.TrimSpace(out) != "" {
+					outs = append(outs, fmt.Sprintf("[%s] %s", r.Name, strings.TrimSpace(out)))
+				}
+				if fErr != nil {
+					errs = append(errs, fmt.Sprintf("[%s] %s", r.Name, formatFriendlyGitSyncError("fetch", fErr).Error()))
+				}
+			}
+			if len(errs) > 0 {
+				return strings.Join(outs, "\n"), errors.New(strings.Join(errs, "\n"))
+			}
+			return strings.Join(outs, "\n"), nil
+		}
+	}
+
 	args := []string{"fetch"}
-	if strings.TrimSpace(remote) == "" || remote == "--all" {
+	if trimmed == "" || trimmed == "--all" {
 		args = append(args, "--all")
 	} else {
-		args = append(args, strings.TrimSpace(remote))
+		args = append(args, trimmed)
 	}
 	if prune {
 		args = append(args, "--prune")
@@ -1709,7 +1736,45 @@ func (s *GitService) execSmartPush(
 	return out, formatFriendlyGitSyncError("push", err)
 }
 
-// Push 推送当前或指定分支到远程仓库（默认同步推送所有本地标签 --tags、自动匹配远程源、自动绑定首次上游跟踪并智能识别非快进冲突）
+func formatMultiPushError(res *MultiPushResult) error {
+	if res == nil || res.Failed == 0 {
+		return nil
+	}
+	var okNames []string
+	var firstNFF *RemotePushDetail
+	for i := range res.Results {
+		it := &res.Results[i]
+		if it.Success {
+			okNames = append(okNames, it.Remote)
+		} else if it.NonFastForward && firstNFF == nil {
+			firstNFF = it
+		}
+	}
+	if firstNFF != nil {
+		if len(okNames) > 0 {
+			return fmt.Errorf(
+				"[NON_FAST_FORWARD::%s::%s::%s] 已成功同步推送至 [%s]，但远程源 %s/%s 包含本地尚未合并的提交（例如新建仓库自带的 README/LICENSE 或远端更新）。请选择拉取整合后再同步推送，或以本地为准覆盖该远程源。",
+				firstNFF.LocalBranch,
+				firstNFF.Remote,
+				firstNFF.RemoteBranch,
+				strings.Join(okNames, "、"),
+				firstNFF.Remote,
+				firstNFF.RemoteBranch,
+			)
+		}
+		return fmt.Errorf(
+			"[NON_FAST_FORWARD::%s::%s::%s] 推送受阻：远程分支 %s/%s 包含本地尚未合并的提交（例如新建远程仓库时自带的 README/LICENSE 或远端已有更新）。请先拉取整合远程提交后再推送，或选择以本地为准强制覆盖远程。",
+			firstNFF.LocalBranch,
+			firstNFF.Remote,
+			firstNFF.RemoteBranch,
+			firstNFF.Remote,
+			firstNFF.RemoteBranch,
+		)
+	}
+	return errors.New(res.Summary)
+}
+
+// Push 推送当前或指定分支到远程仓库（当仓库绑定了多个同步推送远程源时，自动并发推送到所有已绑定平台仓库）
 func (s *GitService) Push(repoPath string, opts PushOptions) (string, error) {
 	if err := validateRepoPath(repoPath); err != nil {
 		return "", err
@@ -1733,8 +1798,45 @@ func (s *GitService) Push(repoPath string, opts PushOptions) (string, error) {
 		return "", errors.New("当前处于游离 HEAD 状态，请先切换到或新建本地分支后再执行推送")
 	}
 
+	effectivePushTags := opts.PushTags || !opts.SkipTags
+
+	// 1. 若调用方显式指定了多个目标远程源 (opts.Remotes)
+	if len(opts.Remotes) > 1 {
+		res, err := s.PushToMultipleRemotes(repoPath, opts.Remotes, localBranch, explicitRemoteBranch, opts.ForceWithLease, effectivePushTags)
+		if err != nil {
+			return "", err
+		}
+		if res.Failed > 0 {
+			return res.Summary, formatMultiPushError(res)
+		}
+		return res.Summary, nil
+	}
+
+	explicitSingleRemote := strings.TrimSpace(opts.Remote)
+	if explicitSingleRemote == "" && len(opts.Remotes) == 1 {
+		explicitSingleRemote = strings.TrimSpace(opts.Remotes[0])
+	}
+
+	// 2. 未显式锁定单个远程源时，自动检查该仓库绑定的多源同步列表
+	if explicitSingleRemote == "" && !opts.SingleRemote {
+		boundRemotes, bErr := s.GetBoundPushRemotes(repoPath)
+		if bErr == nil && len(boundRemotes) > 1 {
+			res, err := s.PushToMultipleRemotes(repoPath, boundRemotes, localBranch, explicitRemoteBranch, opts.ForceWithLease, effectivePushTags)
+			if err != nil {
+				return "", err
+			}
+			if res.Failed > 0 {
+				return res.Summary, formatMultiPushError(res)
+			}
+			return res.Summary, nil
+		}
+		if bErr == nil && len(boundRemotes) == 1 && s.remoteBinds != nil && s.remoteBinds.HasExplicitBinding(repoPath) {
+			explicitSingleRemote = boundRemotes[0]
+		}
+	}
+
 	trackedRem, trackedBr := s.resolveBranchTracking(repoPath, localBranch)
-	remote := strings.TrimSpace(opts.Remote)
+	remote := explicitSingleRemote
 	if remote == "" {
 		remote = trackedRem
 	}
@@ -1749,12 +1851,11 @@ func (s *GitService) Push(repoPath string, opts PushOptions) (string, error) {
 	remoteBranch := localBranch
 	if explicitRemoteBranch != "" {
 		remoteBranch = explicitRemoteBranch
-	} else if rawBranchSpec == "" && trackedBr != "" && (strings.TrimSpace(opts.Remote) == "" || remote == trackedRem) {
+	} else if rawBranchSpec == "" && trackedBr != "" && (explicitSingleRemote == "" || remote == trackedRem) {
 		remoteBranch = trackedBr
 	}
 
 	needSetUpstream := opts.SetUpstream || trackedRem == ""
-	effectivePushTags := opts.PushTags || !opts.SkipTags
 	return s.execSmartPush(repoPath, localBranch, remote, remoteBranch, needSetUpstream, opts.ForceWithLease, effectivePushTags)
 }
 
@@ -2133,11 +2234,22 @@ func (s *GitService) GetPullRequestInfo(repoPath string, sourceBranch string, ta
 			src = st.CurrentBranch
 		}
 	}
-	// 如果传入的是 origin/feature 这样的远程分支名，提取纯分支名
+	// 支持显式传入 "remoteName::branchName" 切换多远程平台 PR 链接，或解析 origin/feature 远程分支名
 	remoteHint := ""
+	if sepIdx := strings.Index(src, "::"); sepIdx > 0 {
+		remoteHint = strings.TrimSpace(src[:sepIdx])
+		src = strings.TrimSpace(src[sepIdx+2:])
+		if src == "" {
+			if st, err := s.GetRepoStatus(repoPath); err == nil && st != nil && !st.Detached {
+				src = st.CurrentBranch
+			}
+		}
+	}
 	if slash := strings.Index(src, "/"); slash > 0 {
 		if _, rErr := s.runner.RunSilent(repoPath, "show-ref", "--verify", "refs/remotes/"+src); rErr == nil {
-			remoteHint = src[:slash]
+			if remoteHint == "" {
+				remoteHint = src[:slash]
+			}
 			src = src[slash+1:]
 		}
 	}

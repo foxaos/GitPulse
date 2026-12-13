@@ -49,8 +49,11 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
   const [tagTarget, setTagTarget] = useState("HEAD");
   const [tagMessage, setTagMessage] = useState("");
   const [pushTagNow, setPushTagNow] = useState(false);
+  const boundRemotes = remotes.filter((r) => r.syncPush !== false);
   const defaultRemoteName =
-    remotes.find((r) => r.name === "origin")?.name || remotes[0]?.name || "";
+    boundRemotes.length > 1
+      ? "--bound"
+      : remotes.find((r) => r.name === "origin")?.name || remotes[0]?.name || "";
   const [selectedRemote, setSelectedRemote] = useState(defaultRemoteName);
 
   useEffect(() => {
@@ -58,12 +61,22 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
       setSelectedRemote("");
       return;
     }
+    if (selectedRemote === "--bound" && boundRemotes.length > 1) {
+      return;
+    }
     if (!selectedRemote || !remotes.some((r) => r.name === selectedRemote)) {
       setSelectedRemote(
-        remotes.find((r) => r.name === "origin")?.name || remotes[0].name
+        boundRemotes.length > 1
+          ? "--bound"
+          : remotes.find((r) => r.name === "origin")?.name || remotes[0].name
       );
     }
-  }, [remotes, selectedRemote]);
+  }, [remotes, selectedRemote, boundRemotes.length]);
+
+  const selectedRemoteDisplay =
+    selectedRemote === "--bound"
+      ? tr(`全部已绑定源 (${boundRemotes.length} 个平台)`, `all ${boundRemotes.length} bound remotes`)
+      : selectedRemote || tr("仓库", "remote");
 
   useEffect(() => {
     if (!repoPath || !selectedStash) {
@@ -106,7 +119,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
         "success",
         pushTagNow
           ? tr(
-              `标签 ${cleanName} 已创建并推送至远程 ${selectedRemote || "仓库"}`,
+              `标签 ${cleanName} 已创建并推送至远程 ${selectedRemoteDisplay}`,
               `Created and pushed tag ${cleanName} to ${selectedRemote || "remote"}`
             )
           : tr(`标签 ${cleanName} 创建成功`, `Tag ${cleanName} created`)
@@ -460,6 +473,16 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                   value={selectedRemote}
                   onChange={(e) => setSelectedRemote(e.target.value)}
                 >
+                  {boundRemotes.length > 1 && (
+                    <option value="--bound">
+                      {tr(
+                        `全部已绑定远程源 (同时推送 ${boundRemotes.length} 个平台: ${boundRemotes
+                          .map((r) => r.name)
+                          .join("、")})`,
+                        `All Bound Remotes (${boundRemotes.length} platforms)`
+                      )}
+                    </option>
+                  )}
                   {remotes.map((r) => (
                     <option key={r.name} value={r.name}>
                       {r.name} ({r.pushUrl || r.fetchUrl})
@@ -485,7 +508,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
               />
               <span>
                 {tr(
-                  `创建后立即推送到远程 ${selectedRemote || "(默认远程源)"}`,
+                  `创建后立即推送到远程 ${selectedRemoteDisplay}`,
                   `Push tag to ${selectedRemote || "remote"} immediately`
                 )}
               </span>
@@ -511,7 +534,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                     onToast(
                       "success",
                       tr(
-                        `已将本地全部标签推送到远程 ${selectedRemote || "仓库"}`,
+                        `已将本地全部标签推送到远程 ${selectedRemoteDisplay}`,
                         `Pushed all local tags to ${selectedRemote || "remote"}`
                       )
                     );
@@ -627,7 +650,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                             onToast(
                               "success",
                               tr(
-                                `已推送标签 ${t.name} 至远程 ${selectedRemote || "仓库"}`,
+                                `已推送标签 ${t.name} 至远程 ${selectedRemoteDisplay}`,
                                 `Pushed tag ${t.name} to ${selectedRemote || "remote"}`
                               )
                             );

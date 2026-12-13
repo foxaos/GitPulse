@@ -33,6 +33,7 @@ type GitService struct {
 	app           *application.App
 	runner        *GitRunner
 	creds         *CredentialStore
+	remoteBinds   *RemoteBindingStore
 	mu            sync.RWMutex
 	storePath     string
 	repos         []storedRepo
@@ -78,6 +79,7 @@ func (s *GitService) initStore() {
 	_ = os.MkdirAll(cfgDir, 0755)
 	s.storePath = filepath.Join(cfgDir, "repositories.json")
 	s.creds = NewCredentialStore(cfgDir)
+	s.remoteBinds = NewRemoteBindingStore(cfgDir)
 
 	data, err := os.ReadFile(s.storePath)
 	if err == nil && len(data) > 0 {
@@ -703,7 +705,7 @@ func (s *GitService) FetchAllRepositories() (string, error) {
 			if _, err := os.Stat(repo.Path); err != nil {
 				return
 			}
-			_, err := s.runner.RunNetwork(repo.Path, "fetch", "--all", "--prune")
+			_, err := s.Fetch(repo.Path, "--all", true)
 			mu.Lock()
 			if err == nil {
 				okCnt++

@@ -232,14 +232,50 @@ type PullRequestInfo struct {
 	TargetBranch string `json:"targetBranch"`
 }
 
-// RemoteInfo 表示远程仓库源配置及认证摘要
+// RemoteInfo 表示远程仓库源配置、平台标识、认证摘要及多源同步推送绑定状态
 type RemoteInfo struct {
-	Name        string `json:"name"`
-	FetchURL    string `json:"fetchUrl"`
-	PushURL     string `json:"pushUrl"`
-	Username    string `json:"username"`
-	HasPassword bool   `json:"hasPassword"`
-	AuthMode    string `json:"authMode"` // https-auth | https-anon | ssh
+	Name        string   `json:"name"`
+	FetchURL    string   `json:"fetchUrl"`
+	PushURL     string   `json:"pushUrl"`
+	PushURLs    []string `json:"pushUrls,omitempty"`
+	Username    string   `json:"username"`
+	HasPassword bool     `json:"hasPassword"`
+	AuthMode    string   `json:"authMode"` // https-auth | https-anon | ssh
+	Platform    string   `json:"platform"` // GitHub | Gitee | GitLab | Bitbucket | Gitea | Codeup | GitCode | Git
+	SyncPush    bool     `json:"syncPush"` // 是否已绑定参与多远程源同时推送
+}
+
+// RemoteBindInput 表示添加或批量绑定多平台远程源的输入项
+type RemoteBindInput struct {
+	Name     string `json:"name"`
+	URL      string `json:"url"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	SyncPush bool   `json:"syncPush"`
+}
+
+// RemotePushDetail 表示多远程源同时推送或连通性检测中单个目标远程源的执行详情
+type RemotePushDetail struct {
+	Remote         string `json:"remote"`
+	Platform       string `json:"platform"`
+	PushURL        string `json:"pushUrl"`
+	LocalBranch    string `json:"localBranch"`
+	RemoteBranch   string `json:"remoteBranch"`
+	Success        bool   `json:"success"`
+	Output         string `json:"output"`
+	Error          string `json:"error,omitempty"`
+	NonFastForward bool   `json:"nonFastForward,omitempty"`
+	DurationMs     int64  `json:"durationMs"`
+}
+
+// MultiPushResult 表示一次性同时推送到多个已绑定远程源的汇总结果
+type MultiPushResult struct {
+	LocalBranch string             `json:"localBranch"`
+	Total       int                `json:"total"`
+	Succeeded   int                `json:"succeeded"`
+	Failed      int                `json:"failed"`
+	Summary     string             `json:"summary"`
+	Results     []RemotePushDetail `json:"results"`
 }
 
 // StashInfo 表示一条 Git 储藏记录
@@ -376,14 +412,16 @@ type PullOptions struct {
 	Autostash bool   `json:"autostash"`
 }
 
-// PushOptions 推送参数选项
+// PushOptions 推送参数选项（支持单远程源推送与多绑定远程源同时推送）
 type PushOptions struct {
-	Remote         string `json:"remote"`
-	Branch         string `json:"branch"`
-	SetUpstream    bool   `json:"setUpstream"`
-	ForceWithLease bool   `json:"forceWithLease"`
-	PushTags       bool   `json:"pushTags"`
-	SkipTags       bool   `json:"skipTags,omitempty"`
+	Remote         string   `json:"remote"`
+	Remotes        []string `json:"remotes,omitempty"`
+	Branch         string   `json:"branch"`
+	SetUpstream    bool     `json:"setUpstream"`
+	ForceWithLease bool     `json:"forceWithLease"`
+	PushTags       bool     `json:"pushTags"`
+	SkipTags       bool     `json:"skipTags,omitempty"`
+	SingleRemote   bool     `json:"singleRemote,omitempty"`
 }
 
 // LogQueryOptions 提交图谱查询筛选条件
