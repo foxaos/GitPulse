@@ -45,6 +45,7 @@ interface StageCommitModalProps {
   onRefreshRepo: () => Promise<void>;
   onShowHistory?: (relPath: string) => void;
   onShowBlame?: (relPath: string) => void;
+  onPushRejected?: (errMsg: string) => boolean;
   onToast: (type: "success" | "error" | "info", text: string) => void;
 }
 
@@ -69,6 +70,7 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
   onRefreshRepo,
   onShowHistory,
   onShowBlame,
+  onPushRejected,
   onToast,
 }) => {
   const { tr } = useI18n();
@@ -424,8 +426,28 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
         onClose();
       }
     } catch (err) {
-      onToast("error", extractErrorMessage(err));
-      await onRefreshRepo();
+      const errMsg = extractErrorMessage(err);
+      if (pushAfter && onPushRejected && onPushRejected(errMsg)) {
+        setRemarkMsg("");
+        setRemarkError("");
+        setAmend(false);
+        setSelectedUnstagedPaths([]);
+        setSelectedStagedPaths([]);
+        onToast(
+          "info",
+          tr(
+            "本地暂存提交已完成！远程分支存在未同步提交，请选择推送同步方案。",
+            "Local commit completed! Choose how to sync and push to remote."
+          )
+        );
+        await onRefreshRepo();
+        if (!keepModalOpen) {
+          onClose();
+        }
+      } else {
+        onToast("error", errMsg);
+        await onRefreshRepo();
+      }
     } finally {
       setLocalBusy(false);
     }

@@ -354,10 +354,10 @@ export const BranchExplorer: React.FC<BranchExplorerProps> = ({
 
         <div className="context-menu-sep" />
 
-        {/* 5. 拉取 origin/main (已跟踪) */}
+        {/* 5. 拉取远程分支（未跟踪时支持自动匹配默认远程同名分支并绑定） */}
         <button
           className="context-menu-item"
-          disabled={!hasUpstream}
+          disabled={isRemote || (!hasUpstream && remotes.length === 0)}
           onMouseEnter={() => setActiveSubmenu(null)}
           onClick={() => {
             closeMenu();
@@ -365,22 +365,42 @@ export const BranchExplorer: React.FC<BranchExplorerProps> = ({
           }}
         >
           <span>
-            {hasUpstream ? tr(`拉取 ${b.upstream} (已跟踪)`, `Pull ${b.upstream} (tracked)`) : tr("拉取 (未跟踪)", "Pull (untracked)")}
+            {hasUpstream
+              ? tr(`拉取 ${b.upstream} (已跟踪)`, `Pull ${b.upstream} (tracked)`)
+              : remotes.length > 0
+              ? tr(
+                  `拉取 ${remotes[0].name}/${b.name} (自动绑定跟踪)`,
+                  `Pull ${remotes[0].name}/${b.name} (auto-track)`
+                )
+              : tr("拉取 (未配置远程源)", "Pull (no remote)")}
           </span>
         </button>
 
-        {/* 6. 推送到 origin/main (已跟踪) */}
+        {/* 6. 推送到远程分支（未跟踪时一键推送并自动绑定上游） */}
         <button
           className="context-menu-item"
-          disabled={!hasUpstream}
+          disabled={isRemote || (!hasUpstream && remotes.length === 0)}
           onMouseEnter={() => setActiveSubmenu(null)}
           onClick={() => {
             closeMenu();
-            onPushTrackedBranch(b);
+            if (hasUpstream) {
+              onPushTrackedBranch(b);
+            } else if (remotes.length > 0) {
+              const defRem =
+                remotes.find((r) => r.name === "origin")?.name || remotes[0].name;
+              onPushBranchToRemote(b.name, defRem, b.name, true);
+            }
           }}
         >
           <span>
-            {hasUpstream ? tr(`推送到 ${b.upstream} (已跟踪)`, `Push to ${b.upstream} (tracked)`) : tr("推送到 (未跟踪)", "Push to (untracked)")}
+            {hasUpstream
+              ? tr(`推送到 ${b.upstream} (已跟踪)`, `Push to ${b.upstream} (tracked)`)
+              : remotes.length > 0
+              ? tr(
+                  `推送到 ${(remotes.find((r) => r.name === "origin")?.name || remotes[0].name)}/${b.name} (自动跟踪)`,
+                  `Push to ${(remotes.find((r) => r.name === "origin")?.name || remotes[0].name)}/${b.name} (set upstream)`
+                )
+              : tr("推送到 (未配置远程源)", "Push to (no remote)")}
           </span>
         </button>
 

@@ -49,9 +49,12 @@ import {
   CreatePullRequestModal,
   DeleteBranchModal,
   PushBranchModal,
+  PushRejectedModal,
   RemoteConfigModal,
   RenameBranchModal,
   ScanProgressModal,
+  parseNonFastForwardError,
+  type NonFastForwardPushInfo,
 } from "./components/BranchAndScanModals";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
 import { CommandLogDrawer } from "./components/CommandLogDrawer";
@@ -136,6 +139,8 @@ export const App: React.FC = () => {
   const [deleteTargetBranch, setDeleteTargetBranch] = useState<BranchInfo | null>(null);
   const [compareTargetBranch, setCompareTargetBranch] = useState<string | null>(null);
   const [prSourceBranch, setPrSourceBranch] = useState<string | null>(null);
+  const [pushRejectedInfo, setPushRejectedInfo] =
+    useState<NonFastForwardPushInfo | null>(null);
 
   const [showPalette, setShowPalette] = useState(false);
   const [logExpanded, setLogExpanded] = useState(false);
@@ -453,6 +458,19 @@ export const App: React.FC = () => {
   };
 
   /* ==================== 当前仓库 Git 操作处理器 ==================== */
+  const tryHandlePushRejected = useCallback(
+    (errMsg: string): boolean => {
+      const parsed = parseNonFastForwardError(
+        errMsg,
+        status && !status.detached ? status.currentBranch : "master"
+      );
+      if (!parsed) return false;
+      setPushRejectedInfo(parsed);
+      return true;
+    },
+    [status]
+  );
+
   const runRepoTask = async (fn: () => Promise<void>, okToast?: string) => {
     if (!activeRepo) return;
     setBusy(true);
@@ -461,8 +479,14 @@ export const App: React.FC = () => {
       if (okToast) addToast("success", okToast);
       await refreshActiveRepo();
     } catch (err) {
-      addToast("error", extractErrorMessage(err));
+      const msg = extractErrorMessage(err);
       await refreshActiveRepo();
+      if (!tryHandlePushRejected(msg)) {
+        if (msg.includes("冲突") || msg.toLowerCase().includes("conflict")) {
+          setActiveTab("changes");
+        }
+        addToast("error", msg);
+      }
     } finally {
       setBusy(false);
     }
@@ -1272,7 +1296,20 @@ export const App: React.FC = () => {
                       await refreshActiveRepo();
                       return true;
                     } catch (err) {
-                      addToast("error", extractErrorMessage(err));
+                      const errMsg = extractErrorMessage(err);
+                      if (opts.pushAfter && tryHandlePushRejected(errMsg)) {
+                        setSelectedFile(null);
+                        await refreshActiveRepo();
+                        addToast(
+                          "info",
+                          tr(
+                            "本地提交已完成！远程分支包含未同步提交，请选择推送同步方案。",
+                            "Local commit completed! Choose how to sync and push to remote."
+                          )
+                        );
+                        return true;
+                      }
+                      addToast("error", errMsg);
                       return false;
                     } finally {
                       setBusy(false);
@@ -1509,6 +1546,20 @@ export const App: React.FC = () => {
             setBlameTargetFile(relPath);
             setActiveTab("files");
           }}
+          onPushRejected={tryHandlePushRejected}
+          onToast={addToast}
+        />
+      )}
+
+      {/* 推送受阻 (non-fast-forward) 一键拉取合并/变基/强制覆盖弹窗 */}
+      {activeRepo && (
+        <PushRejectedModal
+          open={Boolean(pushRejectedInfo)}
+          repoPath={activeRepo.path}
+          info={pushRejectedInfo}
+          onClose={() => setPushRejectedInfo(null)}
+          onRefreshAll={refreshActiveRepo}
+          onJumpToConflicts={() => setActiveTab("changes")}
           onToast={addToast}
         />
       )}

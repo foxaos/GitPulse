@@ -572,3 +572,118 @@ func TestBindingsParityIgnoreScopesAndLargeBatch(t *testing.T) {
 		t.Fatalf("expected bulk/file_0.txt to be removed from disk")
 	}
 }
+
+func TestPullPushUntrackedUnrelatedAndNonFastForward(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+
+	svc := NewGitService()
+
+	// 构造模拟 Gitee 远程仓库（远端自带初始提交 GiteeInit.md，与本地独立 git init 属于异源根历史）
+	createSeededBare := func(branch string) string {
+		bare := filepath.Join(t.TempDir(), "remote.git")
+		seed := filepath.Join(t.TempDir(), "seed")
+		if out, err := exec.Command("git", "init", "--bare", "--initial-branch="+branch, bare).CombinedOutput(); err != nil {
+			t.Fatalf("init bare failed: %v %s", err, string(out))
+		}
+		if out, err := exec.Command("git", "init", "-b", branch, seed).CombinedOutput(); err != nil {
+			t.Fatalf("init seed failed: %v %s", err, string(out))
+		}
+		_ = os.WriteFile(filepath.Join(seed, "GiteeInit.md"), []byte("# Remote Init\n"), 0644)
+		_ = exec.Command("git", "-C", seed, "add", ".").Run()
+		_ = exec.Command("git", "-C", seed, "-c", "user.name=Gitee", "-c", "user.email=g@e.c", "commit", "-m", "remote root commit").Run()
+		_ = exec.Command("git", "-C", seed, "remote", "add", "origin", bare).Run()
+		if out, err := exec.Command("git", "-C", seed, "push", "-u", "origin", branch).CombinedOutput(); err != nil {
+			t.Fatalf("seed push failed: %v %s", err, string(out))
+		}
+		return bare
+	}
+
+	initIndependentLocal := func(branch string, remoteName string, remoteURL string) string {
+		dir := filepath.Join(t.TempDir(), "local-"+branch)
+		if _, err := svc.InitRepository(InitOptions{
+			Path:          dir,
+			DefaultBranch: branch,
+			CreateReadme:  false,
+			InitialCommit: false,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = svc.SetGitConfig(dir, "local", "user.name", "Dev")
+		_ = svc.SetGitConfig(dir, "local", "user.email", "dev@local.test")
+		_ = os.WriteFile(filepath.Join(dir, "app.go"), []byte("package main\n"), 0644)
+		_ = svc.StageAll(dir)
+		if _, err := svc.Commit(dir, CommitOptions{Message: "feat: local root"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.AddRemote(dir, remoteName, remoteURL); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	// 场景 1：复现先 Push 报 non-fast-forward，再 Pull（无 tracking + 异源历史）后重新 Push 全流程
+	bare1 := createSeededBare("master")
+	local1 := initIndependentLocal("master", "origin", bare1)
+
+	_, pushErr := svc.Push(local1, PushOptions{})
+	if pushErr == nil || !strings.Contains(pushErr.Error(), "[NON_FAST_FORWARD::master::origin::master]") {
+		t.Fatalf("expected structured NON_FAST_FORWARD error on divergent push, got: %v", pushErr)
+	}
+	stAfterReject, err := svc.GetRepoStatus(local1)
+	if err != nil || stAfterReject.Upstream != "origin/master" {
+		t.Fatalf("expected upstream origin/master auto-bound after rejected push, got: %+v", stAfterReject)
+	}
+	if _, err := svc.Pull(local1, PullOptions{Rebase: false, Autostash: true}); err != nil {
+		t.Fatalf("Pull after non-fast-forward failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(local1, "GiteeInit.md")); err != nil {
+		t.Fatalf("expected GiteeInit.md merged into local1: %v", err)
+	}
+	if _, err := svc.Push(local1, PushOptions{}); err != nil {
+		t.Fatalf("Push after Pull merge failed: %v", err)
+	}
+
+	// 场景 2：从未 Fetch/Push 过的未绑定上游分支直接点击 Pull（且工作区含未提交修改 Autostash）
+	bare2 := createSeededBare("master")
+	local2 := initIndependentLocal("master", "origin", bare2)
+	_ = os.WriteFile(filepath.Join(local2, "app.go"), []byte("package main\n// dirty edit\n"), 0644)
+
+	if _, err := svc.Pull(local2, PullOptions{Rebase: false, Autostash: true}); err != nil {
+		t.Fatalf("First-click Pull on untracked branch with dirty worktree failed: %v", err)
+	}
+	appBytes, _ := os.ReadFile(filepath.Join(local2, "app.go"))
+	if !strings.Contains(string(appBytes), "dirty edit") {
+		t.Fatalf("expected autostash to preserve dirty edit, got: %s", string(appBytes))
+	}
+
+	// 场景 3：未曾 Fetch 的新关联仓库直接执行 ForceWithLease 强制覆盖远程（不得报 stale info）
+	bare3 := createSeededBare("master")
+	local3 := initIndependentLocal("master", "origin", bare3)
+	if _, err := svc.PushBranchTo(local3, "master", "origin", "master", true, true); err != nil {
+		t.Fatalf("ForceWithLease push on unfetched repo failed: %v", err)
+	}
+
+	// 场景 4：自定义远程源名称 (gitee) + 本地 main 与远程唯一主干 master 跨名自动关联拉取与推送
+	bare4 := createSeededBare("master")
+	local4 := initIndependentLocal("main", "gitee", bare4)
+	if _, err := svc.Pull(local4, PullOptions{Rebase: false, Autostash: true}); err != nil {
+		t.Fatalf("Pull with custom remote 'gitee' and main->master trunk match failed: %v", err)
+	}
+	if _, err := svc.Push(local4, PushOptions{}); err != nil {
+		t.Fatalf("Push main->gitee/master failed: %v", err)
+	}
+
+	// 场景 5：全新空远程仓库（0 分支）点击 Pull 优雅提示，点击 Push 直接上传
+	emptyBare := filepath.Join(t.TempDir(), "empty.git")
+	_ = exec.Command("git", "init", "--bare", emptyBare).Run()
+	local5 := initIndependentLocal("master", "origin", emptyBare)
+	msg, err := svc.Pull(local5, PullOptions{Autostash: true})
+	if err != nil || !strings.Contains(msg, "为空") {
+		t.Fatalf("expected graceful empty-remote message on Pull, got msg=%q err=%v", msg, err)
+	}
+	if _, err := svc.Push(local5, PushOptions{}); err != nil {
+		t.Fatalf("Push to empty remote failed: %v", err)
+	}
+}

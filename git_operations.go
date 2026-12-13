@@ -1056,28 +1056,209 @@ func (s *GitService) resolveBranchTracking(repoPath string, localBranch string) 
 	return remote, remoteBranch
 }
 
-// Pull 拉取远程更新（支持普通合并或 --rebase 变基拉取及 --autostash 自动暂存）
+func (s *GitService) pickDefaultRemote(repoPath string) (string, error) {
+	remotes, err := s.ListRemotes(repoPath)
+	if err != nil || len(remotes) == 0 {
+		return "", errors.New("当前仓库尚未配置任何远程源，请先点击顶部工具栏「远程源」添加远程仓库地址")
+	}
+	for _, r := range remotes {
+		if r.Name == "origin" {
+			return "origin", nil
+		}
+	}
+	return remotes[0].Name, nil
+}
+
+func (s *GitService) remoteRefExists(repoPath string, remote string, branch string) bool {
+	if remote == "" || branch == "" {
+		return false
+	}
+	_, err := s.runner.RunSilent(repoPath, "show-ref", "--verify", "refs/remotes/"+remote+"/"+branch)
+	return err == nil
+}
+
+func (s *GitService) listRemoteBranchNames(repoPath string, remote string) []string {
+	out, err := s.runner.RunSilent(repoPath, "for-each-ref", "--format=%(refname:short)", "refs/remotes/"+remote)
+	if err != nil {
+		return nil
+	}
+	prefix := remote + "/"
+	var names []string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		short := strings.TrimSpace(line)
+		if short == "" || short == prefix+"HEAD" {
+			continue
+		}
+		if strings.HasPrefix(short, prefix) {
+			names = append(names, strings.TrimPrefix(short, prefix))
+		}
+	}
+	return names
+}
+
+func (s *GitService) resolveRemoteHeadBranch(repoPath string, remote string) string {
+	out, err := s.runner.RunSilent(repoPath, "symbolic-ref", "--short", "refs/remotes/"+remote+"/HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(strings.TrimSpace(out), remote+"/")
+}
+
+func isDefaultTrunkName(name string) bool {
+	return name == "main" || name == "master"
+}
+
+func isUnrelatedHistoriesError(msg string) bool {
+	return strings.Contains(strings.ToLower(msg), "unrelated histories")
+}
+
+func isNonFastForwardPushError(msg string) bool {
+	lower := strings.ToLower(msg)
+	return strings.Contains(lower, "non-fast-forward") ||
+		strings.Contains(lower, "(fetch first)") ||
+		strings.Contains(lower, "tip of your current branch is behind") ||
+		strings.Contains(lower, "remote contains work that you do")
+}
+
+func formatFriendlyGitSyncError(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	raw := err.Error()
+	lower := strings.ToLower(raw)
+	switch {
+	case strings.Contains(lower, "repository not found") || strings.Contains(lower, "requested url returned error: 404"):
+		return fmt.Errorf("远程仓库不存在或无访问权限（请检查「远程源」中的 URL 与账号令牌是否正确）：\n%s", raw)
+	case strings.Contains(lower, "could not resolve host") || strings.Contains(lower, "failed to connect") || strings.Contains(lower, "connection timed out"):
+		return fmt.Errorf("无法连接远程仓库服务器（请检查网络连接或代理配置）：\n%s", raw)
+	case strings.Contains(lower, "local changes to the following files would be overwritten") || strings.Contains(lower, "untracked working tree files would be overwritten"):
+		return fmt.Errorf("本地存在与远程冲突的未跟踪或未提交文件，请先暂存/提交或储藏本地改动后再试：\n%s", raw)
+	case op == "pull" && strings.Contains(lower, "no tracking information"):
+		return fmt.Errorf("当前分支尚未关联远程跟踪分支，且未能匹配对应远程分支：\n%s", raw)
+	default:
+		return err
+	}
+}
+
+// Pull 拉取远程更新（自动推断远程源、自动绑定未设置的上游跟踪分支、兼容独立初始化历史 --allow-unrelated-histories 与 --autostash）
 func (s *GitService) Pull(repoPath string, opts PullOptions) (string, error) {
 	if err := validateRepoPath(repoPath); err != nil {
 		return "", err
 	}
-	args := []string{"pull"}
-	if opts.Rebase {
-		args = append(args, "--rebase")
+
+	st, err := s.GetRepoStatus(repoPath)
+	if err != nil {
+		return "", err
 	}
-	if opts.Autostash {
-		args = append(args, "--autostash")
+
+	currentBranch := ""
+	if st != nil && !st.Detached {
+		currentBranch = strings.TrimSpace(st.CurrentBranch)
 	}
-	if strings.TrimSpace(opts.Remote) != "" {
-		args = append(args, strings.TrimSpace(opts.Remote))
-		if strings.TrimSpace(opts.Branch) != "" {
-			args = append(args, strings.TrimSpace(opts.Branch))
+
+	remote := strings.TrimSpace(opts.Remote)
+	remoteBranch := strings.TrimSpace(opts.Branch)
+
+	if currentBranch == "" && (remote == "" || remoteBranch == "") {
+		return "", errors.New("当前处于游离 HEAD 状态（未检出具体本地分支），请先切换到本地分支后再执行拉取")
+	}
+
+	trackedRem, trackedBr := "", ""
+	if currentBranch != "" {
+		trackedRem, trackedBr = s.resolveBranchTracking(repoPath, currentBranch)
+	}
+	if remote == "" {
+		remote = trackedRem
+	}
+	if remoteBranch == "" && (strings.TrimSpace(opts.Remote) == "" || remote == trackedRem) {
+		remoteBranch = trackedBr
+	}
+
+	if remote == "" {
+		defRem, rErr := s.pickDefaultRemote(repoPath)
+		if rErr != nil {
+			return "", rErr
+		}
+		remote = defRem
+	}
+
+	fetchedNow := false
+	if remoteBranch == "" {
+		// 先抓取最新远程分支引用，确保首次关联远程仓库时能识别 origin/master 等分支
+		if _, fErr := s.runner.RunNetwork(repoPath, "fetch", "--prune", remote); fErr != nil {
+			return "", formatFriendlyGitSyncError("pull", fErr)
+		}
+		fetchedNow = true
+
+		if currentBranch != "" && s.remoteRefExists(repoPath, remote, currentBranch) {
+			remoteBranch = currentBranch
+		} else {
+			remBranches := s.listRemoteBranchNames(repoPath, remote)
+			if len(remBranches) == 0 {
+				return fmt.Sprintf("远程仓库 (%s) 当前为空（尚无任何远程分支可拉取），可直接点击「推送 Push」上传本地代码", remote), nil
+			}
+			if len(remBranches) == 1 && isDefaultTrunkName(currentBranch) && isDefaultTrunkName(remBranches[0]) {
+				remoteBranch = remBranches[0]
+			} else if defHead := s.resolveRemoteHeadBranch(repoPath, remote); defHead != "" && len(remBranches) == 1 && isDefaultTrunkName(currentBranch) {
+				remoteBranch = defHead
+			} else {
+				return "", fmt.Errorf(
+					"远程源 %s 上尚不存在与当前本地分支「%s」同名的远程分支（远程现有分支: %s）。若需将当前分支上传至远程请直接点击「推送 Push」；若需合并其他远程分支可在左侧分支树中右键对应远程分支执行合并",
+					remote,
+					currentBranch,
+					strings.Join(remBranches, ", "),
+				)
+			}
+		}
+	} else if trackedRem == "" && !fetchedNow {
+		_, _ = s.runner.RunNetwork(repoPath, "fetch", "--prune", remote)
+	}
+
+	hasHead := s.hasHeadCommit(repoPath)
+	if currentBranch != "" && trackedRem == "" && hasHead && s.remoteRefExists(repoPath, remote, remoteBranch) {
+		_, _ = s.runner.RunSilent(repoPath, "branch", "--set-upstream-to="+remote+"/"+remoteBranch, currentBranch)
+	}
+
+	buildPullArgs := func(allowUnrelated bool) []string {
+		a := []string{"pull"}
+		if opts.Rebase && hasHead {
+			a = append(a, "--rebase")
+		} else {
+			a = append(a, "--no-rebase", "--no-edit")
+			if allowUnrelated {
+				a = append(a, "--allow-unrelated-histories")
+			}
+		}
+		if opts.Autostash && hasHead {
+			a = append(a, "--autostash")
+		}
+		a = append(a, remote, remoteBranch)
+		return a
+	}
+
+	out, pullErr := s.runner.RunNetwork(repoPath, buildPullArgs(false)...)
+	if pullErr != nil && !opts.Rebase && isUnrelatedHistoriesError(pullErr.Error()) {
+		// 本地初始化仓库与 Gitee/GitHub 新建带 README 仓库属于独立根历史，自动启用 --allow-unrelated-histories 合并整合
+		out, pullErr = s.runner.RunNetwork(repoPath, buildPullArgs(true)...)
+	}
+
+	if currentBranch != "" && s.hasHeadCommit(repoPath) {
+		if trRem, _ := s.resolveBranchTracking(repoPath, currentBranch); trRem == "" && s.remoteRefExists(repoPath, remote, remoteBranch) {
+			_, _ = s.runner.RunSilent(repoPath, "branch", "--set-upstream-to="+remote+"/"+remoteBranch, currentBranch)
 		}
 	}
-	return s.runner.RunNetwork(repoPath, args...)
+
+	if pullErr != nil {
+		state, _ := s.detectRepoState(repoPath)
+		if state == "MERGING" || state == "REBASING" {
+			return out, fmt.Errorf("已拉取 %s/%s 并自动关联上游分支，检测到同名文件修改冲突：请在下方冲突列表中选择「我方 / 对方 / 已解决」并提交完成合并", remote, remoteBranch)
+		}
+		return out, formatFriendlyGitSyncError("pull", pullErr)
+	}
+	return out, nil
 }
 
-// PullTrackedBranch 拉取指定分支已跟踪的上游分支（当前检出分支执行 pull，非当前分支执行免切分支快进拉取）
+// PullTrackedBranch 拉取指定本地分支对应的远程分支（未绑定上游时自动匹配同名远程分支并绑定）
 func (s *GitService) PullTrackedBranch(repoPath string, localBranch string, rebase bool) (string, error) {
 	if err := validateRepoPath(repoPath); err != nil {
 		return "", err
@@ -1087,12 +1268,9 @@ func (s *GitService) PullTrackedBranch(repoPath string, localBranch string, reba
 		return "", errors.New("分支名不能为空")
 	}
 
-	remote, remoteBranch := s.resolveBranchTracking(repoPath, bName)
-	if remote == "" || remoteBranch == "" {
-		return "", fmt.Errorf("分支 %s 尚未跟踪任何远程分支，请先通过右键「跟踪远程分支」绑定", bName)
-	}
-
 	st, _ := s.GetRepoStatus(repoPath)
+	remote, remoteBranch := s.resolveBranchTracking(repoPath, bName)
+
 	if st != nil && !st.Detached && st.CurrentBranch == bName {
 		return s.Pull(repoPath, PullOptions{
 			Remote:    remote,
@@ -1102,45 +1280,135 @@ func (s *GitService) PullTrackedBranch(repoPath string, localBranch string, reba
 		})
 	}
 
-	// 非当前检出分支：直接通过 git fetch <remote> <remoteBranch>:<localBranch> 免切分支安全快进更新
-	return s.runner.RunNetwork(repoPath, "fetch", remote, remoteBranch+":"+bName)
+	if remote == "" {
+		defRem, rErr := s.pickDefaultRemote(repoPath)
+		if rErr != nil {
+			return "", rErr
+		}
+		remote = defRem
+	}
+	if remoteBranch == "" {
+		if _, fErr := s.runner.RunNetwork(repoPath, "fetch", "--prune", remote); fErr != nil {
+			return "", formatFriendlyGitSyncError("pull", fErr)
+		}
+		if s.remoteRefExists(repoPath, remote, bName) {
+			remoteBranch = bName
+			_, _ = s.runner.RunSilent(repoPath, "branch", "--set-upstream-to="+remote+"/"+remoteBranch, bName)
+		} else {
+			return "", fmt.Errorf("分支 %s 尚未绑定远程跟踪分支，且远程源 %s 上不存在同名分支", bName, remote)
+		}
+	}
+
+	// 非当前检出分支：通过 git fetch <remote> <remoteBranch>:<localBranch> 免切分支安全快进更新
+	out, err := s.runner.RunNetwork(repoPath, "fetch", remote, remoteBranch+":"+bName)
+	if err != nil && isNonFastForwardPushError(err.Error()) {
+		return out, fmt.Errorf("分支 %s 与远程 %s/%s 存在分叉提交，无法在后台直接快进，请先检出切换到该分支后再执行拉取合并", bName, remote, remoteBranch)
+	}
+	return out, formatFriendlyGitSyncError("pull", err)
 }
 
-// Push 推送当前或指定分支到远程仓库（自动处理首次推送上游绑定）
+func (s *GitService) execSmartPush(
+	repoPath string,
+	localBranch string,
+	remote string,
+	remoteBranch string,
+	setUpstream bool,
+	forceWithLease bool,
+	pushTags bool,
+) (string, error) {
+	if forceWithLease {
+		// 先同步最新远程引用，防止首次未 fetch 时 --force-with-lease 报 stale info 拒绝推送
+		_, _ = s.runner.RunNetwork(repoPath, "fetch", "--prune", remote)
+	}
+
+	buildPushArgs := func(forceFlag string) []string {
+		a := []string{"push"}
+		if forceFlag != "" {
+			a = append(a, forceFlag)
+		}
+		if pushTags {
+			a = append(a, "--tags")
+		}
+		if setUpstream {
+			a = append(a, "-u")
+		}
+		a = append(a, remote, localBranch+":"+remoteBranch)
+		return a
+	}
+
+	forceOpt := ""
+	if forceWithLease {
+		forceOpt = "--force-with-lease"
+	}
+
+	out, err := s.runner.RunNetwork(repoPath, buildPushArgs(forceOpt)...)
+	if err != nil && forceWithLease && strings.Contains(strings.ToLower(err.Error()), "stale info") {
+		// 若刚 fetch 后仍因孤立引用报 stale info，精确读取刚同步的远端 OID 执行受控预期强推
+		if oidOut, oErr := s.runner.RunSilent(repoPath, "rev-parse", "refs/remotes/"+remote+"/"+remoteBranch); oErr == nil {
+			expectedOID := strings.TrimSpace(oidOut)
+			if expectedOID != "" {
+				out, err = s.runner.RunNetwork(repoPath, buildPushArgs("--force-with-lease="+remoteBranch+":"+expectedOID)...)
+			}
+		}
+	}
+
+	if err != nil && !forceWithLease && isNonFastForwardPushError(err.Error()) {
+		// 自动抓取远程引用并绑定上游分支，使界面立即显示领先/落后水位，并返回结构化标签唤醒前端一键同步弹窗
+		_, _ = s.runner.RunNetwork(repoPath, "fetch", "--prune", remote)
+		if trRem, _ := s.resolveBranchTracking(repoPath, localBranch); trRem == "" && s.remoteRefExists(repoPath, remote, remoteBranch) {
+			_, _ = s.runner.RunSilent(repoPath, "branch", "--set-upstream-to="+remote+"/"+remoteBranch, localBranch)
+		}
+		return out, fmt.Errorf(
+			"[NON_FAST_FORWARD::%s::%s::%s] 推送受阻：远程分支 %s/%s 包含本地尚未合并的提交（例如新建远程仓库时自带的 README/LICENSE 或远端已有更新）。请先拉取整合远程提交后再推送，或选择以本地为准强制覆盖远程。",
+			localBranch,
+			remote,
+			remoteBranch,
+			remote,
+			remoteBranch,
+		)
+	}
+
+	return out, formatFriendlyGitSyncError("push", err)
+}
+
+// Push 推送当前或指定分支到远程仓库（自动匹配远程源、自动绑定首次上游跟踪并智能识别非快进冲突）
 func (s *GitService) Push(repoPath string, opts PushOptions) (string, error) {
 	if err := validateRepoPath(repoPath); err != nil {
 		return "", err
 	}
-	args := []string{"push"}
-	if opts.ForceWithLease {
-		args = append(args, "--force-with-lease")
+	if !s.hasHeadCommit(repoPath) {
+		return "", errors.New("当前仓库尚无任何提交记录，请先暂存文件并填写备注完成首次提交后再执行推送")
 	}
-	if opts.PushTags {
-		args = append(args, "--tags")
-	}
-
-	remote := strings.TrimSpace(opts.Remote)
-	branch := strings.TrimSpace(opts.Branch)
 
 	status, _ := s.GetRepoStatus(repoPath)
+	localBranch := strings.TrimSpace(opts.Branch)
+	if localBranch == "" && status != nil && !status.Detached {
+		localBranch = strings.TrimSpace(status.CurrentBranch)
+	}
+	if localBranch == "" {
+		return "", errors.New("当前处于游离 HEAD 状态，请先切换到或新建本地分支后再执行推送")
+	}
+
+	trackedRem, trackedBr := s.resolveBranchTracking(repoPath, localBranch)
+	remote := strings.TrimSpace(opts.Remote)
 	if remote == "" {
-		remote = "origin"
+		remote = trackedRem
 	}
-	if branch == "" && status != nil && !status.Detached {
-		branch = status.CurrentBranch
-	}
-
-	needSetUpstream := opts.SetUpstream || (status != nil && status.Upstream == "" && branch != "")
-	if needSetUpstream && branch != "" {
-		args = append(args, "-u", remote, branch)
-	} else if strings.TrimSpace(opts.Remote) != "" {
-		args = append(args, remote)
-		if branch != "" {
-			args = append(args, branch)
+	if remote == "" {
+		defRem, rErr := s.pickDefaultRemote(repoPath)
+		if rErr != nil {
+			return "", rErr
 		}
+		remote = defRem
 	}
 
-	return s.runner.RunNetwork(repoPath, args...)
+	remoteBranch := localBranch
+	if strings.TrimSpace(opts.Branch) == "" && trackedBr != "" && (strings.TrimSpace(opts.Remote) == "" || remote == trackedRem) {
+		remoteBranch = trackedBr
+	}
+
+	needSetUpstream := opts.SetUpstream || trackedRem == ""
+	return s.execSmartPush(repoPath, localBranch, remote, remoteBranch, needSetUpstream, opts.ForceWithLease, opts.PushTags)
 }
 
 // PushBranchTo 将指定本地分支推送到任意指定远程源的目标分支（对应分支右键菜单「推送到...」）
@@ -1155,38 +1423,37 @@ func (s *GitService) PushBranchTo(
 	if err := validateRepoPath(repoPath); err != nil {
 		return "", err
 	}
+	if !s.hasHeadCommit(repoPath) {
+		return "", errors.New("当前仓库尚无任何提交记录，请先完成首次提交后再推送")
+	}
 	src := strings.TrimSpace(localBranch)
 	if src == "" {
 		return "", errors.New("本地来源分支不能为空")
 	}
 
+	trackedRem, trackedBr := s.resolveBranchTracking(repoPath, src)
 	rem := strings.TrimSpace(remote)
 	dst := strings.TrimSpace(remoteBranch)
-	if rem == "" || dst == "" {
-		trackedRem, trackedBr := s.resolveBranchTracking(repoPath, src)
-		if rem == "" {
-			rem = trackedRem
-		}
-		if dst == "" {
-			dst = trackedBr
-		}
+	if rem == "" {
+		rem = trackedRem
 	}
 	if rem == "" {
-		rem = "origin"
+		defRem, rErr := s.pickDefaultRemote(repoPath)
+		if rErr != nil {
+			return "", rErr
+		}
+		rem = defRem
 	}
 	if dst == "" {
-		dst = src
+		if trackedBr != "" && rem == trackedRem {
+			dst = trackedBr
+		} else {
+			dst = src
+		}
 	}
 
-	args := []string{"push"}
-	if forceWithLease {
-		args = append(args, "--force-with-lease")
-	}
-	if setUpstream {
-		args = append(args, "-u")
-	}
-	args = append(args, rem, src+":"+dst)
-	return s.runner.RunNetwork(repoPath, args...)
+	needSetUpstream := setUpstream || trackedRem == ""
+	return s.execSmartPush(repoPath, src, rem, dst, needSetUpstream, forceWithLease, false)
 }
 
 // ListBranches 列出所有本地分支与远程分支（包含上游跟踪水位、最后提交摘要及各工作树未提交项数量角标）

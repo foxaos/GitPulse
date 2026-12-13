@@ -1465,3 +1465,376 @@ export const CreatePullRequestModal: React.FC<{
     </div>
   );
 };
+
+/* ==================== 10. 推送非快进冲突 (non-fast-forward) 智能同步与解决弹窗 ==================== */
+export interface NonFastForwardPushInfo {
+  localBranch: string;
+  remote: string;
+  remoteBranch: string;
+  rawMessage: string;
+}
+
+export function parseNonFastForwardError(
+  errMsg: string,
+  fallbackBranch = "master"
+): NonFastForwardPushInfo | null {
+  if (!errMsg) return null;
+  const tagMatch = errMsg.match(
+    /\[NON_FAST_FORWARD::([^:\]]+)::([^:\]]+)::([^\]]+)\]/
+  );
+  if (tagMatch) {
+    return {
+      localBranch: tagMatch[1],
+      remote: tagMatch[2],
+      remoteBranch: tagMatch[3],
+      rawMessage: errMsg.replace(/\[NON_FAST_FORWARD::[^\]]+\]\s*/, ""),
+    };
+  }
+  const lower = errMsg.toLowerCase();
+  if (
+    lower.includes("non-fast-forward") ||
+    lower.includes("(fetch first)") ||
+    lower.includes("tip of your current branch is behind") ||
+    lower.includes("remote contains work that you do")
+  ) {
+    const br = fallbackBranch || "master";
+    return {
+      localBranch: br,
+      remote: "origin",
+      remoteBranch: br,
+      rawMessage: errMsg,
+    };
+  }
+  return null;
+}
+
+export const PushRejectedModal: React.FC<{
+  open: boolean;
+  repoPath: string;
+  info: NonFastForwardPushInfo | null;
+  onClose: () => void;
+  onRefreshAll: () => Promise<void>;
+  onJumpToConflicts: () => void;
+  onToast: (type: "success" | "error" | "info", msg: string) => void;
+}> = ({
+  open,
+  repoPath,
+  info,
+  onClose,
+  onRefreshAll,
+  onJumpToConflicts,
+  onToast,
+}) => {
+  const { tr } = useI18n();
+  const [workingMode, setWorkingMode] = useState<
+    "merge" | "rebase" | "force" | null
+  >(null);
+
+  if (!open || !info) return null;
+
+  const handlePullAndPush = async (useRebase: boolean) => {
+    setWorkingMode(useRebase ? "rebase" : "merge");
+    try {
+      await gitApi.pull(repoPath, {
+        remote: info.remote,
+        branch: info.remoteBranch,
+        rebase: useRebase,
+        autostash: true,
+      });
+    } catch (pullErr) {
+      const msg = extractErrorMessage(pullErr);
+      await onRefreshAll();
+      setWorkingMode(null);
+      if (msg.includes("冲突") || msg.toLowerCase().includes("conflict")) {
+        onClose();
+        onJumpToConflicts();
+        onToast("info", msg);
+        return;
+      }
+      onToast("error", msg);
+      return;
+    }
+
+    try {
+      await gitApi.pushBranchTo(
+        repoPath,
+        info.localBranch,
+        info.remote,
+        info.remoteBranch,
+        true,
+        false
+      );
+      await onRefreshAll();
+      onToast(
+        "success",
+        useRebase
+          ? tr(
+              `已变基同步远程提交并成功推送到 ${info.remote}/${info.remoteBranch}！`,
+              `Rebased onto remote and pushed to ${info.remote}/${info.remoteBranch}!`
+            )
+          : tr(
+              `已拉取合并远程提交并成功推送到 ${info.remote}/${info.remoteBranch}！`,
+              `Merged remote changes and pushed to ${info.remote}/${info.remoteBranch}!`
+            )
+      );
+      onClose();
+    } catch (pushErr) {
+      await onRefreshAll();
+      onToast("error", extractErrorMessage(pushErr));
+    } finally {
+      setWorkingMode(null);
+    }
+  };
+
+  const handleForceOverwrite = async () => {
+    if (
+      !window.confirm(
+        tr(
+          `确定以本地分支「${info.localBranch}」为准，强制推送覆盖远程「${info.remote}/${info.remoteBranch}」吗？\n（注意：远程仓库上尚未合并到本地的初始/历史提交将被本地版本替换）`,
+          `Overwrite remote "${info.remote}/${info.remoteBranch}" with local branch "${info.localBranch}"? Remote-only commits will be replaced.`
+        )
+      )
+    ) {
+      return;
+    }
+    setWorkingMode("force");
+    try {
+      await gitApi.pushBranchTo(
+        repoPath,
+        info.localBranch,
+        info.remote,
+        info.remoteBranch,
+        true,
+        true
+      );
+      await onRefreshAll();
+      onToast(
+        "success",
+        tr(
+          `已以本地为准成功覆盖推送至 ${info.remote}/${info.remoteBranch}！`,
+          `Force-pushed ${info.localBranch} to ${info.remote}/${info.remoteBranch}!`
+        )
+      );
+      onClose();
+    } catch (err) {
+      await onRefreshAll();
+      onToast("error", extractErrorMessage(err));
+    } finally {
+      setWorkingMode(null);
+    }
+  };
+
+  return (
+    <div
+      className="modal-backdrop"
+      onClick={workingMode ? undefined : onClose}
+      style={{ zIndex: 1750 }}
+    >
+      <div
+        className="modal-card"
+        style={{ width: 560 }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="modal-header">
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <ArrowUpFromLine size={16} color="var(--warning)" />
+            <span>
+              {tr(
+                "推送受阻：远程分支包含本地未同步的提交",
+                "Push Rejected: Remote Contains Unsynced Commits"
+              )}
+            </span>
+          </div>
+          <button
+            className="btn-ghost"
+            disabled={Boolean(workingMode)}
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="modal-body" style={{ gap: 12 }}>
+          <div
+            style={{
+              padding: "10px 12px",
+              borderRadius: 8,
+              background: "var(--bg-elevated)",
+              border: "1px solid var(--border-subtle)",
+              fontSize: 12.5,
+              lineHeight: 1.6,
+              color: "var(--text-secondary)",
+            }}
+          >
+            <div>
+              {tr("本地分支：", "Local branch: ")}
+              <strong className="mono" style={{ color: "var(--text-primary)" }}>
+                {info.localBranch}
+              </strong>
+              {"  →  "}
+              {tr("远程分支：", "Remote branch: ")}
+              <strong className="mono" style={{ color: "var(--accent)" }}>
+                {info.remote}/{info.remoteBranch}
+              </strong>
+            </div>
+            <div style={{ marginTop: 4 }}>
+              {tr(
+                "原因说明：远程仓库（如 Gitee / GitHub 新建仓库时自动生成的 README / LICENSE，或远端其他提交）存在本地尚未包含的历史记录，Git 默认禁止直接快进覆盖。已为您自动关联上游分支，请选择以下任一方式一键完成同步：",
+                "Reason: The remote branch has commits not present locally (such as an auto-generated README/LICENSE on Gitee/GitHub or teammates' commits). Upstream tracking has been linked automatically — choose how to proceed:"
+              )}
+            </div>
+          </div>
+
+          {/* 方案 1：拉取合并并自动推送（推荐） */}
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 8,
+              background: "var(--bg-panel)",
+              border: "1px solid var(--accent)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>
+                {tr(
+                  "1. 拉取合并并自动推送（推荐）",
+                  "1. Pull (Merge) & Push Automatically (Recommended)"
+                )}
+              </div>
+              <div
+                style={{
+                  fontSize: 11.5,
+                  color: "var(--text-secondary)",
+                  marginTop: 3,
+                }}
+              >
+                {tr(
+                  "自动拉取并合并远程文件（支持独立初始化的异源历史），无冲突时立即自动推送；若有同名文件冲突则进入可视化冲突面板解决。",
+                  "Merges remote commits (including unrelated initial histories) and pushes immediately if clean."
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ flexShrink: 0 }}
+              disabled={Boolean(workingMode)}
+              onClick={() => handlePullAndPush(false)}
+            >
+              {workingMode === "merge"
+                ? tr("同步推送中...", "Syncing...")
+                : tr("拉取合并并推送", "Pull & Push")}
+            </button>
+          </div>
+
+          {/* 方案 2：变基拉取并自动推送 */}
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 8,
+              background: "var(--bg-panel)",
+              border: "1px solid var(--border-subtle)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>
+                {tr(
+                  "2. 变基拉取并自动推送 (--rebase)",
+                  "2. Pull (Rebase) & Push Automatically"
+                )}
+              </div>
+              <div
+                style={{
+                  fontSize: 11.5,
+                  color: "var(--text-secondary)",
+                  marginTop: 3,
+                }}
+              >
+                {tr(
+                  "将本地提交线性变基接在远程提交之后并自动推送，保持单线整洁提交树。",
+                  "Rebases your local commits cleanly on top of the remote branch and pushes."
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn"
+              style={{ flexShrink: 0 }}
+              disabled={Boolean(workingMode)}
+              onClick={() => handlePullAndPush(true)}
+            >
+              {workingMode === "rebase"
+                ? tr("变基推送中...", "Rebasing...")
+                : tr("变基并推送", "Rebase & Push")}
+            </button>
+          </div>
+
+          {/* 方案 3：以本地为准强制覆盖远程 */}
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 8,
+              background: "var(--bg-panel)",
+              border: "1px solid rgba(239, 68, 68, 0.35)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 600, fontSize: 13, color: "var(--danger)" }}>
+                {tr(
+                  "3. 以本地代码为准强制覆盖远程 (Force Push)",
+                  "3. Overwrite Remote with Local Branch (Force Push)"
+                )}
+              </div>
+              <div
+                style={{
+                  fontSize: 11.5,
+                  color: "var(--text-secondary)",
+                  marginTop: 3,
+                }}
+              >
+                {tr(
+                  "适合刚在 Gitee / GitHub 新建仓库且不需要保留远端默认初始化 README 时，直接将本地工程覆盖到远程。",
+                  "Ideal for newly created Gitee/GitHub repos when you want your local project to replace the default remote README."
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn-danger"
+              style={{ flexShrink: 0 }}
+              disabled={Boolean(workingMode)}
+              onClick={handleForceOverwrite}
+            >
+              {workingMode === "force"
+                ? tr("覆盖推送中...", "Pushing...")
+                : tr("强制覆盖远程", "Force Push")}
+            </button>
+          </div>
+        </div>
+
+        <div className="modal-footer">
+          <button
+            type="button"
+            className="btn"
+            disabled={Boolean(workingMode)}
+            onClick={onClose}
+          >
+            {tr("稍后处理", "Cancel")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

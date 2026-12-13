@@ -718,7 +718,7 @@ export function PruneWorktrees(repoPath) {
 }
 
 /**
- * Pull 拉取远程更新（支持普通合并或 --rebase 变基拉取及 --autostash 自动暂存）
+ * Pull 拉取远程更新（自动推断远程源、自动绑定未设置的上游跟踪分支、兼容独立初始化历史 --allow-unrelated-histories 与 --autostash）
  * @param {string} repoPath
  * @param {$models.PullOptions} opts
  * @returns {$CancellablePromise<string>}
@@ -728,7 +728,7 @@ export function Pull(repoPath, opts) {
 }
 
 /**
- * PullTrackedBranch 拉取指定分支已跟踪的上游分支（当前检出分支执行 pull，非当前分支执行免切分支快进拉取）
+ * PullTrackedBranch 拉取指定本地分支对应的远程分支（未绑定上游时自动匹配同名远程分支并绑定）
  * @param {string} repoPath
  * @param {string} localBranch
  * @param {boolean} rebase
@@ -739,7 +739,7 @@ export function PullTrackedBranch(repoPath, localBranch, rebase) {
 }
 
 /**
- * Push 推送当前或指定分支到远程仓库（自动处理首次推送上游绑定）
+ * Push 推送当前或指定分支到远程仓库（自动匹配远程源、自动绑定首次上游跟踪并智能识别非快进冲突）
  * @param {string} repoPath
  * @param {$models.PushOptions} opts
  * @returns {$CancellablePromise<string>}

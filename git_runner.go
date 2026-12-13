@@ -128,6 +128,7 @@ func (r *GitRunner) execGit(repoPath string, opts runOpts, args ...string) (stri
 	env = append(env,
 		"GIT_TERMINAL_PROMPT=0",
 		"GCM_INTERACTIVE=never",
+		"GIT_EDITOR=true",
 		"LC_ALL=C",
 		"LANG=C",
 	)
@@ -197,11 +198,12 @@ func (r *GitRunner) execGit(repoPath string, opts runOpts, args ...string) (stri
 		return outStr, fmt.Errorf("Git 命令执行超时 (%v): git %s", timeout, strings.Join(args, " "))
 	}
 	if err != nil {
-		if errStr != "" {
-			if isGitAuthFailure(errStr) {
-				return outStr, fmt.Errorf("%s\n提示：远程仓库需要身份认证，请在「远程源配置」中填写该远程源的账号与密码（或个人访问令牌 Token）", errStr)
+		detail := combined
+		if detail != "" {
+			if isGitAuthFailure(detail) {
+				return outStr, fmt.Errorf("%s\n提示：远程仓库需要身份认证，请在顶部「远程源」中配置该仓库的账号与密码（或个人访问令牌 Token）", detail)
 			}
-			return outStr, fmt.Errorf("%s", errStr)
+			return outStr, fmt.Errorf("%s", detail)
 		}
 		return outStr, err
 	}
