@@ -15,6 +15,10 @@ import {
   User,
   Clock,
   FileDiff,
+  ListChecks,
+  FileOutput,
+  CheckSquare,
+  Square,
 } from "lucide-react";
 import type {
   BranchInfo,
@@ -22,11 +26,17 @@ import type {
   CommitNode,
   FileDiffResult,
   LogQueryOptions,
+  TagInfo,
 } from "../types/git";
 import { GRAPH_COLORS } from "../utils/tree";
 import { DiffViewer } from "./DiffViewer";
+import { ReleaseNotesModal } from "./ReleaseNotesModal";
 
 interface CommitGraphViewProps {
+  repoPath: string;
+  repoName: string;
+  tags: TagInfo[];
+  onToast: (type: "success" | "error" | "info", msg: string) => void;
   commits: CommitNode[];
   branches: BranchInfo[];
   loading: boolean;
@@ -54,6 +64,10 @@ const LANE_WIDTH = 16;
 const ROW_HEIGHT = 34;
 
 export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
+  repoPath,
+  repoName,
+  tags,
+  onToast,
   commits,
   branches,
   loading,
@@ -87,6 +101,46 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
     commit: CommitNode;
   } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const [batchSelectMode, setBatchSelectMode] = useState(false);
+  const [selectedHashes, setSelectedHashes] = useState<string[]>([]);
+  const [lastAnchorHash, setLastAnchorHash] = useState<string | null>(null);
+  const [showReleaseNotesModal, setShowReleaseNotesModal] = useState(false);
+  const [modalInitialHashes, setModalInitialHashes] = useState<string[]>([]);
+
+  const selectedSet = useMemo(() => new Set(selectedHashes), [selectedHashes]);
+
+  const toggleCommitSelection = (hash: string, shiftKey = false) => {
+    if (shiftKey && lastAnchorHash && lastAnchorHash !== hash) {
+      const idxA = commits.findIndex((c) => c.hash === lastAnchorHash);
+      const idxB = commits.findIndex((c) => c.hash === hash);
+      if (idxA >= 0 && idxB >= 0) {
+        const [start, end] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
+        const rangeHashes = commits.slice(start, end + 1).map((c) => c.hash);
+        setSelectedHashes((prev) => {
+          const next = new Set(prev);
+          for (const h of rangeHashes) next.add(h);
+          return Array.from(next);
+        });
+        setLastAnchorHash(hash);
+        return;
+      }
+    }
+    setSelectedHashes((prev) =>
+      prev.includes(hash) ? prev.filter((h) => h !== hash) : [...prev, hash]
+    );
+    setLastAnchorHash(hash);
+  };
+
+  const openReleaseNotesWith = (hashes: string[]) => {
+    setModalInitialHashes(hashes);
+    setShowReleaseNotesModal(true);
+  };
+
+  const collectCommitsSince = (targetHash: string): string[] => {
+    const idx = commits.findIndex((c) => c.hash === targetHash);
+    if (idx < 0) return [targetHash];
+    return commits.slice(0, idx + 1).map((c) => c.hash);
+  };
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -257,6 +311,51 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
             {tr("重置", "Reset")}
           </button>
         )}
+
+        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
+          <button
+            type="button"
+            className={`btn ${batchSelectMode ? "btn-primary" : ""}`}
+            onClick={() => setBatchSelectMode((v) => !v)}
+            title={tr(
+              "开启后可勾选多条提交（支持 Shift 连续范围多选），用于导出版本升级清单",
+              "Toggle multi-select checkboxes (Shift+Click for range)"
+            )}
+          >
+            <ListChecks size={13} />
+            {batchSelectMode ? tr("退出勾选", "Done Selecting") : tr("批量勾选", "Multi-Select")}
+          </button>
+
+          {selectedHashes.length > 0 && (
+            <button
+              type="button"
+              className="btn-ghost btn-xs"
+              onClick={() => {
+                setSelectedHashes([]);
+                setLastAnchorHash(null);
+              }}
+              title={tr("清空已勾选提交", "Clear selected commits")}
+            >
+              {tr("清空", "Clear")} ({selectedHashes.length})
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`btn ${selectedHashes.length > 0 ? "btn-primary" : ""}`}
+            disabled={commits.length === 0}
+            onClick={() => openReleaseNotesWith(selectedHashes)}
+            title={tr(
+              "按标签范围或勾选记录导出版本发布升级优化清单",
+              "Export release notes / upgrade checklist"
+            )}
+          >
+            <FileOutput size={13} />
+            {selectedHashes.length > 0
+              ? tr(`导出升级清单 (${selectedHashes.length})`, `Export Notes (${selectedHashes.length})`)
+              : tr("导出升级清单", "Export Release Notes")}
+          </button>
+        </div>
       </form>
 
       {/* 上下或左右分栏：左侧提交拓扑树，右侧选中提交详情 + Diff */}
@@ -285,6 +384,8 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
               <>
                 {commits.map((c, rowIdx) => {
                   const isSelected = selectedCommit?.hash === c.hash;
+                  const isMultiSelected = selectedSet.has(c.hash);
+                  const showCheckboxes = batchSelectMode || selectedHashes.length > 0;
                   const lanesCnt = Math.max(c.maxLanes, c.lane + 1, 1);
                   const svgWidth = Math.min(Math.max(lanesCnt * LANE_WIDTH + 14, 38), 220);
                   const cx = c.lane * LANE_WIDTH + 14;
@@ -296,9 +397,38 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
                     <div
                       key={c.hash}
                       className={`graph-row ${isSelected ? "selected" : ""}`}
-                      onClick={() => onSelectCommit(c.hash)}
+                      style={
+                        isMultiSelected
+                          ? { background: "rgba(59, 130, 246, 0.14)" }
+                          : undefined
+                      }
+                      onClick={(e) => {
+                        if (batchSelectMode || e.ctrlKey || e.metaKey || e.shiftKey) {
+                          toggleCommitSelection(c.hash, e.shiftKey);
+                        } else {
+                          onSelectCommit(c.hash);
+                        }
+                      }}
                       onContextMenu={(e) => openMenuAt(e, c)}
                     >
+                      {showCheckboxes && (
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          style={{
+                            padding: "2px 4px 2px 6px",
+                            color: isMultiSelected ? "var(--accent)" : "var(--text-muted)",
+                            flexShrink: 0,
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleCommitSelection(c.hash, e.shiftKey);
+                          }}
+                          title={tr("勾选/取消勾选（按住 Shift 可连续多选）", "Toggle selection (Shift+Click for range)")}
+                        >
+                          {isMultiSelected ? <CheckSquare size={14} /> : <Square size={14} />}
+                        </button>
+                      )}
                       {/* SVG 多轨道拓扑连线与节点 */}
                       <svg
                         width={svgWidth}
@@ -688,8 +818,44 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
             <span>{tr("复制提交说明文本", "Copy Commit Message")}</span>
             <span className="context-menu-icon"><Copy size={14} /></span>
           </button>
+
+          <div className="context-menu-sep" />
+
+          <button
+            className="context-menu-item"
+            onClick={() => toggleCommitSelection(contextMenu.commit.hash)}
+          >
+            <span>
+              {selectedSet.has(contextMenu.commit.hash)
+                ? tr("移出导出清单勾选", "Remove from Export Selection")
+                : tr("加入导出清单勾选", "Add to Export Selection")}
+            </span>
+            <span className="context-menu-icon">
+              {selectedSet.has(contextMenu.commit.hash) ? <CheckSquare size={14} /> : <Square size={14} />}
+            </span>
+          </button>
+
+          <button
+            className="context-menu-item"
+            onClick={() => openReleaseNotesWith(collectCommitsSince(contextMenu.commit.hash))}
+          >
+            <span>{tr("导出此提交以来的升级清单...", "Export Release Notes Since Here...")}</span>
+            <span className="context-menu-icon"><FileOutput size={14} /></span>
+          </button>
         </div>
       )}
+
+      <ReleaseNotesModal
+        open={showReleaseNotesModal}
+        repoPath={repoPath}
+        repoName={repoName}
+        commits={commits}
+        tags={tags}
+        initialSelectedHashes={modalInitialHashes}
+        onClose={() => setShowReleaseNotesModal(false)}
+        onApplyGraphSelection={(hashes) => setSelectedHashes(hashes)}
+        onToast={onToast}
+      />
     </div>
   );
 };

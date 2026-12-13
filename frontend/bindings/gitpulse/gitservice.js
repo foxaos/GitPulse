@@ -313,6 +313,17 @@ export function ExportArchiveZip(repoPath, ref) {
 }
 
 /**
+ * ExportReleaseNotesFile 将版本升级优化清单（Markdown 或纯文本）导出保存为本地文件
+ * @param {string} repoPath
+ * @param {string} defaultFilename
+ * @param {string} content
+ * @returns {$CancellablePromise<string>}
+ */
+export function ExportReleaseNotesFile(repoPath, defaultFilename, content) {
+    return $Call.ByID(2877696843, repoPath, defaultFilename, content);
+}
+
+/**
  * Fetch 抓取远程更新（默认 --all --prune --tags）
  * @param {string} repoPath
  * @param {string} remote

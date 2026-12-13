@@ -989,6 +989,45 @@ func (s *GitService) ExportArchiveZip(repoPath string, ref string) (string, erro
 	return savePath, nil
 }
 
+// ExportReleaseNotesFile 将版本升级优化清单（Markdown 或纯文本）导出保存为本地文件
+func (s *GitService) ExportReleaseNotesFile(repoPath string, defaultFilename string, content string) (string, error) {
+	if err := validateRepoPath(repoPath); err != nil {
+		return "", err
+	}
+	cleanName := filepath.Base(strings.TrimSpace(defaultFilename))
+	if cleanName == "" || cleanName == "." || cleanName == string(filepath.Separator) {
+		cleanName = "release-notes.md"
+	}
+
+	savePath := ""
+	if s.app != nil {
+		p, err := s.app.Dialog.SaveFile().
+			SetMessage("导出版本升级优化清单").
+			SetFilename(cleanName).
+			AddFilter("Markdown 文档 (*.md)", "*.md").
+			AddFilter("纯文本文件 (*.txt)", "*.txt").
+			AddFilter("所有文件 (*.*)", "*.*").
+			PromptForSingleSelection()
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(p) == "" {
+			return "", nil
+		}
+		savePath = p
+	} else {
+		savePath = filepath.Join(repoPath, cleanName)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(savePath), 0755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(savePath, []byte(content), 0644); err != nil {
+		return "", err
+	}
+	return savePath, nil
+}
+
 // RunMaintenanceGC 执行仓库压缩瘦身与对象完整性检查
 func (s *GitService) RunMaintenanceGC(repoPath string, aggressive bool) (string, error) {
 	if err := validateRepoPath(repoPath); err != nil {

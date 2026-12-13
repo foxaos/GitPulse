@@ -943,3 +943,27 @@ func TestPushSyncsAllTagsAcrossAllWorkflows(t *testing.T) {
 		t.Fatalf("force update single tag +v2.0.0 failed: %v", err)
 	}
 }
+
+
+func TestExportReleaseNotesFile(t *testing.T) {
+	svc := NewGitService()
+	repoDir := filepath.Join(t.TempDir(), "release-notes-repo")
+	if _, err := svc.InitRepository(InitOptions{Path: repoDir, DefaultBranch: "main", CreateReadme: true}); err != nil {
+		t.Fatalf("InitRepository failed: %v", err)
+	}
+	content := "# Release v1.0.3\n\n## 新增功能\n- 增加版本升级优化清单导出\n"
+	savedPath, err := svc.ExportReleaseNotesFile(repoDir, "v1.0.3-release-notes.md", content)
+	if err != nil {
+		t.Fatalf("ExportReleaseNotesFile failed: %v", err)
+	}
+	if filepath.Base(savedPath) != "v1.0.3-release-notes.md" {
+		t.Fatalf("unexpected saved filename: %s", savedPath)
+	}
+	raw, err := os.ReadFile(savedPath)
+	if err != nil {
+		t.Fatalf("ReadFile failed: %v", err)
+	}
+	if string(raw) != content {
+		t.Fatalf("exported content mismatch: got %q", string(raw))
+	}
+}

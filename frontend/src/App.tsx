@@ -1447,6 +1447,10 @@ export const App: React.FC = () => {
 
               {activeTab === "graph" && (
                 <CommitGraphView
+                  repoPath={activeRepo.path}
+                  repoName={activeRepo.name}
+                  tags={tags}
+                  onToast={addToast}
                   commits={commits}
                   branches={branches}
                   loading={graphLoading}

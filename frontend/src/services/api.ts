@@ -475,6 +475,30 @@ export const gitApi = {
     callWithFallback("TrackGitLFS", [repoPath, pattern], () =>
       rawSvc.RunCustomGitCommand(repoPath, `lfs track ${quoteGitCliArg(pattern.trim())}`)
     ),
+
+  exportReleaseNotesFile: (
+    repoPath: string,
+    defaultFilename: string,
+    content: string
+  ): Promise<string> =>
+    callWithFallback(
+      "ExportReleaseNotesFile",
+      [repoPath, defaultFilename, content],
+      async () => {
+        const cleanName =
+          (defaultFilename || "release-notes.md").trim() || "release-notes.md";
+        const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = cleanName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        return cleanName;
+      }
+    ),
 };
 
 export function onWailsEvent<T = any>(
