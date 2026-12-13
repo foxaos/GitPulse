@@ -51,7 +51,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
   onImportWorktreeAsRepo,
   onToast,
 }) => {
-  const { lang, toggleLang, tr } = useI18n();
+  const { tr } = useI18n();
   const [tab, setTab] = useState<
     "reflog" | "worktrees" | "submodules" | "bisect" | "settings"
   >(initialSection);
@@ -121,17 +121,18 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
   }, [repoPath, tab]);
 
   return (
-    <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
+    <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, minWidth: 0, overflow: "hidden" }}>
       {/* 子工具导航栏 */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           gap: 6,
-          padding: "8px 14px",
+          padding: "7px 12px",
           background: "var(--bg-panel)",
           borderBottom: "1px solid var(--border-subtle)",
           flexWrap: "wrap",
+          minWidth: 0,
         }}
       >
         <button
@@ -167,7 +168,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
       </div>
 
       {/* 内容展示区 */}
-      <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
+      <div style={{ flex: 1, overflowY: "auto", overflowX: "hidden", padding: 14, minWidth: 0 }}>
         {/* ==================== 1. REFLOG 时光机 ==================== */}
         {tab === "reflog" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -180,9 +181,11 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
+                gap: 10,
+                flexWrap: "wrap",
               }}
             >
-              <span>
+              <span style={{ flex: "1 1 240px" }}>
                 <strong>防丢代码时光机 (git reflog)：</strong>{" "}
                 即使误删了分支或误执行了强力重置 (Hard Reset)，只要本地发生过引用移动，都可以在下方一键找回！
               </span>
@@ -195,18 +198,19 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
               <div
                 key={`${item.selector}-${item.index}`}
                 style={{
-                  padding: "10px 14px",
+                  padding: "10px 12px",
                   borderRadius: 8,
                   background: "var(--bg-panel)",
                   border: "1px solid var(--border-subtle)",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  gap: 12,
+                  gap: 10,
+                  flexWrap: "wrap",
                 }}
               >
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={{ minWidth: 0, flex: "1 1 220px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
                     <span className="badge badge-accent mono">{item.selector}</span>
                     <span className="mono" style={{ color: "var(--accent)" }}>
                       {item.shortHash}
@@ -216,10 +220,10 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                       {item.relativeDate}
                     </span>
                   </div>
-                  <div style={{ marginTop: 4 }}>{item.message}</div>
+                  <div style={{ marginTop: 4, wordBreak: "break-word" }}>{item.message}</div>
                 </div>
 
-                <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   <button
                     className="btn btn-xs"
                     onClick={async () => {
@@ -283,11 +287,11 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
               <div style={{ fontWeight: 600 }}>
                 新增并行工作树 (在同一仓库下免切分支同时开发多个任务)
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 220px auto", gap: 8 }}>
-                <div style={{ display: "flex", gap: 6 }}>
+              <div className="toolbox-form-grid">
+                <div style={{ display: "flex", gap: 6, minWidth: 0 }}>
                   <input
                     type="text"
-                    style={{ flex: 1 }}
+                    style={{ flex: 1, minWidth: 0 }}
                     value={wtPath}
                     onChange={(e) => setWtPath(e.target.value)}
                     placeholder="选择或输入新工作树存放目录路径..."
@@ -323,6 +327,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                 )}
                 <button
                   className="btn-primary"
+                  style={{ justifyContent: "center" }}
                   onClick={async () => {
                     if (!wtPath.trim() || !wtBranch.trim()) {
                       onToast("error", "请填写新工作树目录与分支名称");
@@ -344,7 +349,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                 </button>
               </div>
 
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                 <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
                   <input
                     type="checkbox"
@@ -371,18 +376,20 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                 <div
                   key={wt.path}
                   style={{
-                    padding: "10px 14px",
+                    padding: "10px 12px",
                     borderRadius: 8,
                     background: "var(--bg-panel)",
                     border: "1px solid var(--border-subtle)",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    gap: 10,
+                    flexWrap: "wrap",
                   }}
                 >
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <span className="mono" style={{ fontWeight: 600 }}>
+                  <div style={{ minWidth: 0, flex: "1 1 220px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span className="mono" style={{ fontWeight: 600, wordBreak: "break-all" }}>
                         {wt.path}
                       </span>
                       {wt.isMain && <span className="badge badge-success">主工作树</span>}
@@ -394,7 +401,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                       </span>
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: 6 }}>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     <button
                       className="btn btn-xs"
                       onClick={() => onImportWorktreeAsRepo(wt.path)}
@@ -439,9 +446,9 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                 gap: 10,
               }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                 <span style={{ fontWeight: 600 }}>子模块管理 (git submodule)</span>
-                <div style={{ display: "flex", gap: 6 }}>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   <button
                     className="btn btn-xs"
                     onClick={async () => {
@@ -473,7 +480,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                 </div>
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 220px auto", gap: 8 }}>
+              <div className="toolbox-form-grid">
                 <input
                   type="text"
                   value={subUrl}
@@ -488,6 +495,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                 />
                 <button
                   className="btn-primary"
+                  style={{ justifyContent: "center" }}
                   onClick={async () => {
                     if (!subUrl.trim()) {
                       onToast("error", "请输入子模块仓库地址");
@@ -519,23 +527,25 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                 <div
                   key={sm.path}
                   style={{
-                    padding: "10px 14px",
+                    padding: "10px 12px",
                     borderRadius: 8,
                     background: "var(--bg-panel)",
                     border: "1px solid var(--border-subtle)",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    gap: 10,
+                    flexWrap: "wrap",
                   }}
                 >
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div style={{ minWidth: 0, flex: "1 1 200px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <span style={{ fontWeight: 600 }}>{sm.path}</span>
                       <span className="badge badge-accent mono">{sm.hash}</span>
                       <span className="badge badge-neutral">{sm.status}</span>
                     </div>
                     {sm.url && (
-                      <div className="mono" style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 3 }}>
+                      <div className="mono truncate" style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 3 }}>
                         {sm.url}
                       </div>
                     )}
@@ -557,7 +567,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             <div
               style={{
-                padding: 16,
+                padding: 14,
                 borderRadius: 8,
                 background: "var(--bg-panel)",
                 border: "1px solid var(--border-subtle)",
@@ -597,7 +607,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                   value={bisectRef}
                   onChange={(e) => setBisectRef(e.target.value)}
                   placeholder="可选指定 Hash/Tag (留空表示当前检出版本)"
-                  style={{ width: 250 }}
+                  style={{ flex: "1 1 200px", maxWidth: 280, minWidth: 140 }}
                 />
 
                 <button
@@ -673,6 +683,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                     background: "var(--bg-app)",
                     border: "1px solid var(--border-subtle)",
                     whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
                     fontSize: 12,
                   }}
                 >
@@ -685,9 +696,9 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
 
         {/* ==================== 5. 远程源(含账号密码) / 配置 / .GITIGNORE / 归档与维护 ==================== */}
         {tab === "settings" && (
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+          <div className="toolbox-settings-grid">
             {/* 左列：远程仓库源及账号密码配置 + 仓库归档瘦身 */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
               <div
                 style={{
                   padding: 14,
@@ -697,6 +708,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                   display: "flex",
                   flexDirection: "column",
                   gap: 10,
+                  minWidth: 0,
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600 }}>
@@ -713,9 +725,10 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                     display: "flex",
                     flexDirection: "column",
                     gap: 8,
+                    minWidth: 0,
                   }}
                 >
-                  <div style={{ display: "grid", gridTemplateColumns: "95px 1fr", gap: 6 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "88px minmax(0, 1fr)", gap: 6 }}>
                     <input
                       type="text"
                       value={newRemoteName}
@@ -729,24 +742,25 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                       placeholder="https://... 或 git@github.com:..."
                     />
                   </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 6 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) auto", gap: 6 }}>
                     <input
                       type="text"
                       value={newRemoteUser}
                       onChange={(e) => setNewRemoteUser(e.target.value)}
-                      placeholder="账号 (私有仓库选填)"
+                      placeholder="账号 (私有库选填)"
                     />
-                    <div style={{ display: "flex", gap: 4 }}>
+                    <div style={{ display: "flex", gap: 4, minWidth: 0 }}>
                       <input
                         type={showNewPass ? "text" : "password"}
-                        style={{ flex: 1 }}
+                        style={{ flex: 1, minWidth: 0 }}
                         value={newRemotePass}
                         onChange={(e) => setNewRemotePass(e.target.value)}
-                        placeholder="密码 / Token (选填)"
+                        placeholder="密码 / Token"
                       />
                       <button
                         type="button"
                         className="btn-ghost"
+                        style={{ padding: "2px 5px" }}
                         onClick={() => setShowNewPass((s) => !s)}
                       >
                         {showNewPass ? <EyeOff size={13} /> : <Eye size={13} />}
@@ -794,6 +808,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                         display: "flex",
                         flexDirection: "column",
                         gap: 8,
+                        minWidth: 0,
                       }}
                     >
                       <div
@@ -802,10 +817,11 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                           alignItems: "center",
                           justifyContent: "space-between",
                           gap: 8,
+                          flexWrap: "wrap",
                         }}
                       >
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                        <div style={{ minWidth: 0, flex: "1 1 160px" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
                             <span style={{ fontWeight: 600 }}>{r.name}</span>
                             {r.authMode === "ssh" ? (
                               <span className="badge badge-purple">SSH</span>
@@ -820,12 +836,13 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                           <div
                             className="mono truncate"
                             style={{ fontSize: 11.5, color: "var(--text-secondary)" }}
+                            title={r.fetchUrl}
                           >
                             {r.fetchUrl}
                           </div>
                         </div>
 
-                        <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
+                        <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
                           <button
                             className="btn btn-xs"
                             disabled={testingRemote === r.name}
@@ -909,7 +926,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                           <div
                             style={{
                               display: "grid",
-                              gridTemplateColumns: "1fr 1fr",
+                              gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
                               gap: 8,
                             }}
                           >
@@ -926,10 +943,10 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                               <label>
                                 密码 / 访问令牌{r.hasPassword ? " (已保存)" : ""}
                               </label>
-                              <div style={{ display: "flex", gap: 4 }}>
+                              <div style={{ display: "flex", gap: 4, minWidth: 0 }}>
                                 <input
                                   type={showEditPass ? "text" : "password"}
-                                  style={{ flex: 1 }}
+                                  style={{ flex: 1, minWidth: 0 }}
                                   value={editRemotePass}
                                   onChange={(e) => setEditRemotePass(e.target.value)}
                                   placeholder={
@@ -954,6 +971,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                               display: "flex",
                               justifyContent: "flex-end",
                               gap: 6,
+                              flexWrap: "wrap",
                             }}
                           >
                             {(r.username || r.hasPassword) && (
@@ -1070,7 +1088,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                   gap: 8,
                 }}
               >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <span style={{ fontWeight: 600 }}>.gitignore 忽略规则可视化编辑</span>
                   <button
                     className="btn-primary btn-xs"
@@ -1107,31 +1125,29 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                 display: "flex",
                 flexDirection: "column",
                 gap: 10,
+                minWidth: 0,
               }}
             >
               <div style={{ fontWeight: 600 }}>Git 参数可视化配置 (当前仓库 Local / 全局 Global)</div>
               {configs.map((cfg, idx) => (
                 <div
                   key={`${cfg.scope}-${cfg.key}`}
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "62px 145px 1fr auto",
-                    gap: 6,
-                    alignItems: "center",
-                  }}
+                  className="toolbox-config-row"
                 >
                   <span
                     className={`badge ${
                       cfg.scope === "local" ? "badge-accent" : "badge-purple"
                     }`}
+                    style={{ justifyContent: "center" }}
                   >
                     {cfg.scope === "local" ? "当前库" : "全局"}
                   </span>
-                  <span className="mono" style={{ fontSize: 12 }}>
+                  <span className="mono truncate" style={{ fontSize: 12 }} title={cfg.key}>
                     {cfg.key}
                   </span>
                   <input
                     type="text"
+                    style={{ width: "100%", minWidth: 0 }}
                     value={cfg.value}
                     onChange={(e) => {
                       const val = e.target.value;

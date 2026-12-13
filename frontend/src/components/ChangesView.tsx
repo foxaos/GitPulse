@@ -100,11 +100,36 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
   onToast,
 }) => {
   const { tr } = useI18n();
-  // 默认支持平铺（如图2 data/inkpivot.db）与目录树一键切换
   const [treeMode, setTreeMode] = useState(false);
   const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({});
   const [stagedRenderLimit, setStagedRenderLimit] = useState(400);
   const [unstagedRenderLimit, setUnstagedRenderLimit] = useState(400);
+
+  // 可拖拽左右分栏宽度（未手动拖拽时使用自适应 CSS clamp 宽度）
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [customLeftPct, setCustomLeftPct] = useState<number | null>(null);
+  const [draggingResizer, setDraggingResizer] = useState(false);
+
+  const startResizeLeft = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const host = hostRef.current;
+    if (!host) return;
+    setDraggingResizer(true);
+
+    const onMove = (ev: MouseEvent) => {
+      const rect = host.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+      setCustomLeftPct(Math.max(24, Math.min(62, pct)));
+    };
+    const onUp = () => {
+      setDraggingResizer(false);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
 
   // 支持多选（单击 / Ctrl多选 / Shift连选），驱动「暂存所选」与「取消选定暂存」
   const [selectedStagedPaths, setSelectedStagedPaths] = useState<string[]>([]);
@@ -187,7 +212,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
     }
   }, [amend]);
 
-  // 支持图2 右键菜单列出的快捷键操作
+  // 支持右键菜单列出的快捷键操作
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!selectedFile) return;
@@ -451,60 +476,60 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
       return (
         <>
           {visibleItems.map((fc) => {
-        const isSel =
-          selectedSet.has(fc.path) ||
-          (selectedFile?.path === fc.path && selectedFile?.stageArea === fc.stageArea);
+            const isSel =
+              selectedSet.has(fc.path) ||
+              (selectedFile?.path === fc.path && selectedFile?.stageArea === fc.stageArea);
 
-        return (
-          <div
-            key={`${fc.stageArea}:${fc.path}`}
-            className={`st-file-row ${isSel ? "selected" : ""}`}
-            onClick={(e) => handleRowSelect(e, fc, area)}
-            onContextMenu={(e) => openFileContextMenu(e, fc, area)}
-            onDoubleClick={() =>
-              area === "unstaged"
-                ? onStageFiles([fc.path])
-                : onUnstageFiles([fc.path])
-            }
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flex: 1 }}>
-              <FileStatusIcon item={fc} area={fc.stageArea} isDir={fc.isDir} />
-              <span className="truncate" title={`${fc.path} (${fc.statusText})`}>
-                {fc.isDir ? `${fc.path}/` : fc.path}
-              </span>
-              {fc.isDir && (
-                <span className="badge badge-neutral" style={{ fontSize: 10.5 }}>
-                  {tr("目录", "Dir")}
-                </span>
-              )}
-            </div>
+            return (
+              <div
+                key={`${fc.stageArea}:${fc.path}`}
+                className={`st-file-row ${isSel ? "selected" : ""}`}
+                onClick={(e) => handleRowSelect(e, fc, area)}
+                onContextMenu={(e) => openFileContextMenu(e, fc, area)}
+                onDoubleClick={() =>
+                  area === "unstaged"
+                    ? onStageFiles([fc.path])
+                    : onUnstageFiles([fc.path])
+                }
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flex: 1 }}>
+                  <FileStatusIcon item={fc} area={fc.stageArea} isDir={fc.isDir} />
+                  <span className="truncate" title={`${fc.path} (${fc.statusText})`}>
+                    {fc.isDir ? `${fc.path}/` : fc.path}
+                  </span>
+                  {fc.isDir && (
+                    <span className="badge badge-neutral" style={{ fontSize: 10.5, flexShrink: 0 }}>
+                      {tr("目录", "Dir")}
+                    </span>
+                  )}
+                </div>
 
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 3 }} onClick={(e) => e.stopPropagation()}>
-              {area === "unstaged" ? (
-                <button
-                  type="button"
-                  className="st-row-action-btn"
-                  disabled={busy}
-                  onClick={() => onStageFiles([fc.path])}
-                  title={tr("暂存此项 (+)", "Stage item (+)")}
-                >
-                  <Plus size={14} />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="st-row-action-btn"
-                  disabled={busy}
-                  onClick={() => onUnstageFiles([fc.path])}
-                  title={tr("取消暂存 (-)", "Unstage item (-)")}
-                >
-                  <Minus size={14} />
-                </button>
-              )}
-            </div>
-          </div>
-        );
-      })}
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 3 }} onClick={(e) => e.stopPropagation()}>
+                  {area === "unstaged" ? (
+                    <button
+                      type="button"
+                      className="st-row-action-btn"
+                      disabled={busy}
+                      onClick={() => onStageFiles([fc.path])}
+                      title={tr("暂存此项 (+)", "Stage item (+)")}
+                    >
+                      <Plus size={14} />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="st-row-action-btn"
+                      disabled={busy}
+                      onClick={() => onUnstageFiles([fc.path])}
+                      title={tr("取消暂存 (-)", "Unstage item (-)")}
+                    >
+                      <Minus size={14} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
           {items.length > limit && (
             <div
               style={{
@@ -512,7 +537,8 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
-                gap: 8,
+                flexWrap: "wrap",
+                gap: 6,
                 fontSize: 11.5,
                 color: "var(--text-secondary)",
                 borderTop: "1px dashed var(--border-subtle)",
@@ -525,7 +551,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                   `Showing ${limit} of ${items.length} items`
                 )}
               </span>
-              <div style={{ display: "flex", gap: 6 }}>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <button
                   type="button"
                   className="st-header-btn"
@@ -564,7 +590,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
             <div key={dKey}>
               <div
                 className={`st-file-row ${isSel ? "selected" : ""}`}
-                style={{ paddingLeft: 10 + depth * 14 }}
+                style={{ paddingLeft: 10 + depth * 13 }}
                 onClick={(e) => {
                   if (isStandaloneDir && n.item) {
                     handleRowSelect(e, n.item, area);
@@ -592,7 +618,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                   <span className="truncate" style={{ fontWeight: 500 }} title={`${n.fullPath}/`}>
                     {n.name}/
                   </span>
-                  <span className="badge badge-neutral" style={{ fontSize: 10.5 }}>
+                  <span className="badge badge-neutral" style={{ fontSize: 10.5, flexShrink: 0 }}>
                     {isStandaloneDir ? tr("目录", "Dir") : n.leafItems.length}
                   </span>
                 </div>
@@ -635,7 +661,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
           <div
             key={`${fc.stageArea}:${fc.path}`}
             className={`st-file-row ${isSel ? "selected" : ""}`}
-            style={{ paddingLeft: 24 + depth * 14 }}
+            style={{ paddingLeft: 22 + depth * 13 }}
             onClick={(e) => handleRowSelect(e, fc, area)}
             onContextMenu={(e) => openFileContextMenu(e, fc, area)}
             onDoubleClick={() =>
@@ -703,19 +729,36 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
       : [];
 
   return (
-    <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
-      {/* 左栏：图2 标准上下分屏（上：已暂存文件 | 下：未暂存文件）+ 底部必填备注提交栏 */}
-      <div className="st-split-left">
+    <div
+      ref={hostRef}
+      style={{
+        flex: 1,
+        display: "flex",
+        minHeight: 0,
+        minWidth: 0,
+        overflow: "hidden",
+      }}
+    >
+      {/* 左栏：上下分屏（上：已暂存文件 | 下：未暂存文件）+ 底部必填备注提交栏 */}
+      <div
+        className="st-split-left"
+        style={
+          customLeftPct !== null
+            ? { width: `${customLeftPct}%`, maxWidth: "62%" }
+            : undefined
+        }
+      >
         {/* 极简工具顶栏：弹窗暂存 & 平铺/目录树视图切换 */}
         <div
           style={{
-            padding: "4px 10px",
+            padding: "4px 8px",
             borderBottom: "1px solid var(--border-subtle)",
             background: "var(--bg-panel)",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
             gap: 6,
+            flexWrap: "wrap",
           }}
         >
           <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
@@ -724,7 +767,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
               className="btn btn-xs"
               style={{ color: !treeMode ? "var(--accent)" : "var(--text-secondary)" }}
               onClick={() => setTreeMode(false)}
-              title={tr("按相对路径平铺显示（图2 样式）", "Flat path view")}
+              title={tr("按相对路径平铺显示", "Flat path view")}
             >
               <List size={12} /> {tr("平铺列表", "Flat List")}
             </button>
@@ -755,10 +798,10 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
         {status.conflicted.length > 0 && (
           <div
             style={{
-              padding: "6px 10px",
+              padding: "6px 8px",
               background: "var(--danger-soft)",
               borderBottom: "1px solid rgba(239,68,68,0.4)",
-              maxHeight: 130,
+              maxHeight: 120,
               overflowY: "auto",
             }}
           >
@@ -784,53 +827,51 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                 selectedFile?.path === fc.path &&
                 selectedFile?.stageArea === "conflicted";
               return (
-              <div
-                key={fc.path}
-                className={`st-file-row ${isConfSel ? "selected" : ""}`}
-                onClick={() => onSelectFile(fc)}
-                onContextMenu={(e) => openFileContextMenu(e, fc, "unstaged")}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                  <FileStatusIcon item={fc} area="conflicted" />
-                  <span className="truncate mono">{fc.path}</span>
+                <div
+                  key={fc.path}
+                  className={`st-file-row ${isConfSel ? "selected" : ""}`}
+                  onClick={() => onSelectFile(fc)}
+                  onContextMenu={(e) => openFileContextMenu(e, fc, "unstaged")}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: 1 }}>
+                    <FileStatusIcon item={fc} area="conflicted" />
+                    <span className="truncate mono">{fc.path}</span>
+                  </div>
+                  <div style={{ display: "flex", gap: 3, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      onClick={() => onResolveConflict(fc.path, "ours")}
+                    >
+                      {tr("我方", "Ours")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      onClick={() => onResolveConflict(fc.path, "theirs")}
+                    >
+                      {tr("对方", "Theirs")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-primary btn-xs"
+                      onClick={() => onResolveConflict(fc.path, "mark")}
+                    >
+                      {tr("已解决", "Mark")}
+                    </button>
+                  </div>
                 </div>
-                <div style={{ display: "flex", gap: 4 }} onClick={(e) => e.stopPropagation()}>
-                  <button
-                    type="button"
-                    className="btn btn-xs"
-                    onClick={() => onResolveConflict(fc.path, "ours")}
-                  >
-                    {tr("我方", "Ours")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-xs"
-                    onClick={() => onResolveConflict(fc.path, "theirs")}
-                  >
-                    {tr("对方", "Theirs")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-primary btn-xs"
-                    onClick={() => onResolveConflict(fc.path, "mark")}
-                  >
-                    {tr("已解决", "Mark")}
-                  </button>
-                </div>
-              </div>
               );
             })}
           </div>
         )}
 
-        {/* 上半区：已暂存文件（图2 样式：取消所有暂存 | 取消选定暂存） */}
+        {/* 上半区：已暂存文件 */}
         <div className="st-pane" style={{ flex: "1 1 45%" }}>
           <div className="st-pane-header">
             <div className="st-pane-title">
-              <span>{tr("已暂存文件", "Staged files")}</span>
-              <span className="st-pane-count">
-                ({stagedList.length} {tr("文件", "files")})
-              </span>
+              <span>{tr("已暂存文件", "Staged")}</span>
+              <span className="st-pane-count">({stagedList.length})</span>
             </div>
 
             <div className="st-header-actions">
@@ -848,7 +889,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                 disabled={busy || effectiveSelectedStaged.length === 0}
                 onClick={() => onUnstageFiles(effectiveSelectedStaged)}
               >
-                {tr("取消选定暂存", "Unstage Selected")}
+                {tr("取消选定", "Unstage Sel")}
               </button>
             </div>
           </div>
@@ -858,14 +899,12 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
           </div>
         </div>
 
-        {/* 下半区：未暂存文件（图2 样式：暂存所有 | 暂存所选） */}
+        {/* 下半区：未暂存文件 */}
         <div className="st-pane" style={{ flex: "1 1 55%" }}>
           <div className="st-pane-header">
             <div className="st-pane-title">
-              <span>{tr("未暂存文件", "Unstaged files")}</span>
-              <span className="st-pane-count">
-                ({unstagedCombined.length} {tr("文件", "files")})
-              </span>
+              <span>{tr("未暂存文件", "Unstaged")}</span>
+              <span className="st-pane-count">({unstagedCombined.length})</span>
             </div>
 
             <div className="st-header-actions">
@@ -883,7 +922,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                 disabled={busy || effectiveSelectedUnstaged.length === 0}
                 onClick={() => onStageFiles(effectiveSelectedUnstaged)}
               >
-                {tr("暂存所选", "Stage Selected")}
+                {tr("暂存所选", "Stage Sel")}
               </button>
             </div>
           </div>
@@ -896,28 +935,31 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
         {/* 底部提交备注编辑器（必填备注内容） */}
         <div
           style={{
-            padding: 10,
+            padding: 8,
             borderTop: "1px solid var(--border-strong)",
             background: "var(--bg-elevated)",
             display: "flex",
             flexDirection: "column",
-            gap: 7,
+            gap: 6,
+            minWidth: 0,
           }}
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-            <span style={{ fontSize: 12, fontWeight: 600 }}>
-              {tr("备注内容 (提交说明)", "Commit Message (Remark)")}
+            <span className="truncate" style={{ fontSize: 12, fontWeight: 600 }}>
+              {tr("备注内容 (提交说明)", "Commit Message")}
             </span>
-            <span className="badge badge-danger">{tr("* 必填", "* Required")}</span>
+            <span className="badge badge-danger" style={{ flexShrink: 0 }}>
+              {tr("* 必填", "* Required")}
+            </span>
           </div>
 
-          <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
             {COMMIT_PREFIXES.map((item) => (
               <button
                 key={item.prefix}
                 type="button"
                 className="btn btn-xs"
-                style={{ padding: "1px 6px", fontSize: 11 }}
+                style={{ padding: "1px 5px", fontSize: 11 }}
                 onClick={() => applyPrefix(item.prefix)}
               >
                 {tr(item.zh, item.en)}
@@ -927,7 +969,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
 
           <textarea
             ref={commitInputRef}
-            rows={3}
+            rows={2}
             className={commitMsgError ? "input-invalid" : ""}
             value={commitMsg}
             onChange={(e) => {
@@ -935,8 +977,8 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
               if (e.target.value.trim()) setCommitMsgError("");
             }}
             placeholder={tr(
-              "输入备注内容 / 提交说明 (必填，按 Ctrl/Cmd + Enter 快速提交)...",
-              "Enter commit message / remark (Required; Ctrl/Cmd + Enter to commit)..."
+              "输入备注内容 / 提交说明 (必填，Ctrl/Cmd + Enter 提交)...",
+              "Enter commit message (Required; Ctrl/Cmd + Enter)..."
             )}
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && canCommit) {
@@ -944,7 +986,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                 handleDoCommit(false);
               }
             }}
-            style={{ width: "100%", resize: "vertical", minHeight: 62 }}
+            style={{ width: "100%", resize: "vertical", minHeight: 50 }}
           />
 
           {commitMsgError && (
@@ -958,7 +1000,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                 fontWeight: 500,
               }}
             >
-              <AlertCircle size={12} />
+              <AlertCircle size={12} style={{ flexShrink: 0 }} />
               <span>{commitMsgError}</span>
             </div>
           )}
@@ -967,64 +1009,66 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
             style={{
               display: "grid",
               gridTemplateColumns: "1fr 1fr",
-              gap: 4,
+              gap: "3px 6px",
               fontSize: 11.5,
               color: "var(--text-secondary)",
+              minWidth: 0,
             }}
           >
-            <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 4, cursor: "pointer", minWidth: 0 }}>
               <input
                 type="checkbox"
                 checked={amend}
                 onChange={(e) => setAmend(e.target.checked)}
               />
-              {tr("修订上次提交 (--amend)", "Amend last commit")}
+              <span className="truncate" title="--amend">{tr("修订上次提交", "Amend")}</span>
             </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 4, cursor: "pointer", minWidth: 0 }}>
               <input
                 type="checkbox"
                 checked={signoff}
                 onChange={(e) => setSignoff(e.target.checked)}
               />
-              {tr("附加签名 (-s)", "Sign-off (-s)")}
+              <span className="truncate" title="-s">{tr("附加签名 (-s)", "Sign-off")}</span>
             </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 4, cursor: "pointer", minWidth: 0 }}>
               <input
                 type="checkbox"
                 checked={noVerify}
                 onChange={(e) => setNoVerify(e.target.checked)}
               />
-              {tr("跳过钩子 (--no-verify)", "Bypass hooks")}
+              <span className="truncate" title="--no-verify">{tr("跳过钩子", "Bypass hooks")}</span>
             </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 4, cursor: "pointer", minWidth: 0 }}>
               <input
                 type="checkbox"
                 checked={allowEmpty}
                 onChange={(e) => setAllowEmpty(e.target.checked)}
               />
-              {tr("允许空提交", "Allow empty")}
+              <span className="truncate">{tr("允许空提交", "Allow empty")}</span>
             </label>
           </div>
 
-          <div style={{ display: "flex", gap: 6 }}>
+          <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
             <button
               type="button"
               className="btn-primary"
-              style={{ flex: 1, justifyContent: "center", padding: "7px 10px" }}
+              style={{ flex: "1 1 110px", justifyContent: "center", padding: "6px 8px" }}
               disabled={!canCommit}
               onClick={() => handleDoCommit(false)}
             >
               <GitCommitHorizontal size={14} />
               {amend
-                ? tr("修订提交", "Amend Commit")
+                ? tr("修订提交", "Amend")
                 : `${tr("提交暂存", "Commit")} (${stagedList.length})`}
             </button>
             <button
               type="button"
               className="btn"
               style={{
+                flex: "1 1 105px",
                 justifyContent: "center",
-                padding: "7px 10px",
+                padding: "6px 8px",
                 borderColor: "var(--accent)",
                 color: "var(--accent)",
               }}
@@ -1037,7 +1081,14 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
         </div>
       </div>
 
-      {/* 右栏：图2 风格单文件/目录/二进制预览及区块/行级 Diff 查看器 */}
+      {/* 可拖拽左右分栏线 */}
+      <div
+        className={`pane-resizer-v ${draggingResizer ? "dragging" : ""}`}
+        onMouseDown={startResizeLeft}
+        title={tr("按住拖拽调整左栏与右侧 Diff 宽度比例", "Drag to resize file pane width")}
+      />
+
+      {/* 右栏：单文件/目录/二进制预览及区块/行级 Diff 查看器 */}
       <DiffViewer
         repoPath={repoPath}
         selectedItem={selectedFile}
@@ -1070,7 +1121,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
         onToast={onToast}
         fileActions={
           selectedFile ? (
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
               {(selectedFile.stageArea === "unstaged" ||
                 selectedFile.stageArea === "untracked") && (
                 <>
@@ -1116,7 +1167,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
         }
       />
 
-      {/* 图2 完整文件与目录右键菜单 */}
+      {/* 文件与目录右键菜单 */}
       <FileContextMenu
         repoPath={repoPath}
         target={ctxTarget}

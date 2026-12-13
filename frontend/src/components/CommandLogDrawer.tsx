@@ -27,7 +27,7 @@ export const CommandLogDrawer: React.FC<CommandLogDrawerProps> = ({
   onToggleExpand,
   onClearLogs,
 }) => {
-  const { lang, toggleLang, tr } = useI18n();
+  const { tr } = useI18n();
   const latest = logs[0] || null;
 
   return (
@@ -38,17 +38,20 @@ export const CommandLogDrawer: React.FC<CommandLogDrawerProps> = ({
         display: "flex",
         flexDirection: "column",
         flexShrink: 0,
+        minWidth: 0,
+        maxWidth: "100%",
       }}
     >
       {/* 展开的底层 Git 命令执行审计详情抽屉 */}
       {expanded && (
         <div
           style={{
-            height: 210,
+            height: "min(210px, 34vh)",
             borderBottom: "1px solid var(--border-subtle)",
             display: "flex",
             flexDirection: "column",
             background: "var(--bg-app)",
+            minWidth: 0,
           }}
         >
           <div
@@ -59,13 +62,18 @@ export const CommandLogDrawer: React.FC<CommandLogDrawerProps> = ({
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
+              gap: 8,
               fontSize: 12,
+              minWidth: 0,
             }}
           >
-            <span style={{ fontWeight: 600 }}>
-              {tr(`Git 底层命令实时审计控制台 (${logs.length} 条记录 — 每一次点击执行的真实 Git 命令完全透明)`, `Git Command Audit Console (${logs.length} records — full transparency of underlying Git commands)`)}
+            <span className="truncate" style={{ fontWeight: 600 }}>
+              {tr(
+                `Git 底层命令实时审计控制台 (${logs.length} 条记录)`,
+                `Git Command Audit Console (${logs.length} records)`
+              )}
             </span>
-            <div style={{ display: "flex", gap: 6 }}>
+            <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
               <button className="btn-ghost btn-xs" onClick={onClearLogs}>
                 <Trash2 size={12} /> {tr("清空日志", "Clear")}
               </button>
@@ -102,14 +110,14 @@ export const CommandLogDrawer: React.FC<CommandLogDrawerProps> = ({
                     border: "1px solid var(--border-subtle)",
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     {entry.success ? (
                       <CheckCircle2 size={12} color="var(--success)" />
                     ) : (
                       <XCircle size={12} color="var(--danger)" />
                     )}
                     <span style={{ color: "var(--text-muted)" }}>[{entry.timestamp}]</span>
-                    <span style={{ color: "var(--accent)", fontWeight: 600 }}>
+                    <span style={{ color: "var(--accent)", fontWeight: 600, wordBreak: "break-all" }}>
                       {entry.command}
                     </span>
                     <span style={{ color: "var(--text-muted)", marginLeft: "auto" }}>
@@ -122,6 +130,7 @@ export const CommandLogDrawer: React.FC<CommandLogDrawerProps> = ({
                         marginTop: 4,
                         color: entry.success ? "var(--text-secondary)" : "var(--danger)",
                         whiteSpace: "pre-wrap",
+                        wordBreak: "break-word",
                         maxHeight: 90,
                         overflowY: "auto",
                       }}
@@ -139,21 +148,23 @@ export const CommandLogDrawer: React.FC<CommandLogDrawerProps> = ({
       {/* 底部常驻状态栏 */}
       <div
         style={{
-          height: 28,
-          padding: "0 12px",
+          height: 27,
+          padding: "0 10px",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
           fontSize: 11.5,
           color: "var(--text-secondary)",
-          gap: 12,
+          gap: 10,
+          minWidth: 0,
+          overflow: "hidden",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flex: 1 }}>
           <button
             className="btn-ghost btn-xs"
             onClick={onToggleExpand}
-            style={{ padding: "1px 6px" }}
+            style={{ padding: "1px 6px", flexShrink: 0 }}
           >
             <TerminalSquare size={12} color="var(--accent)" />
             <span>{tr("命令审计台", "Git Console")}</span>
@@ -161,7 +172,7 @@ export const CommandLogDrawer: React.FC<CommandLogDrawerProps> = ({
           </button>
 
           {latest && (
-            <span className="mono truncate" style={{ maxWidth: 460 }}>
+            <span className="mono truncate" style={{ minWidth: 0 }}>
               {tr("最近执行:", "Latest:")}{" "}
               <span style={{ color: latest.success ? "var(--accent)" : "var(--danger)" }}>
                 {latest.command}
@@ -171,14 +182,26 @@ export const CommandLogDrawer: React.FC<CommandLogDrawerProps> = ({
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 12, flexShrink: 0 }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            minWidth: 0,
+            flexShrink: 0,
+          }}
+        >
           {activeRepoPath && (
-            <span className="mono truncate" style={{ maxWidth: 320, color: "var(--text-muted)" }}>
+            <span
+              className="mono truncate hide-on-compact"
+              style={{ maxWidth: 260, color: "var(--text-muted)" }}
+              title={activeRepoPath}
+            >
               {activeRepoPath}
             </span>
           )}
-          <span className="mono" style={{ color: "var(--text-muted)" }}>
-            {gitVersion || "Git Engine Ready"} · Wails v3.1.0
+          <span className="mono truncate" style={{ color: "var(--text-muted)" }}>
+            {gitVersion || "Git Ready"} · Wails v3.1
           </span>
         </div>
       </div>

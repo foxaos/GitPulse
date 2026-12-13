@@ -19,6 +19,13 @@ import {
   FileOutput,
   CheckSquare,
   Square,
+  Columns2,
+  Rows2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ChevronDown,
+  ChevronUp,
+  X,
 } from "lucide-react";
 import type {
   BranchInfo,
@@ -48,6 +55,7 @@ interface CommitGraphViewProps {
   onUpdateFilter: (next: Partial<LogQueryOptions>) => void;
   onLoadMore: () => void;
   onSelectCommit: (hash: string) => void;
+  onCloseCommitDetail?: () => void;
   onSelectCommitFile: (commitHash: string, filePath: string) => void;
   onCreateBranchAt: (hash: string) => void;
   onCreateTagAt: (hash: string) => void;
@@ -79,6 +87,7 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
   onUpdateFilter,
   onLoadMore,
   onSelectCommit,
+  onCloseCommitDetail,
   onSelectCommitFile,
   onCreateBranchAt,
   onCreateTagAt,
@@ -90,7 +99,7 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
   onRebaseOntoCommit,
   onCopyText,
 }) => {
-  const { lang, toggleLang, tr } = useI18n();
+  const { tr } = useI18n();
   const [searchInput, setSearchInput] = useState(filterOptions.search || "");
   const [authorInput, setAuthorInput] = useState(filterOptions.author || "");
   const [contextMenu, setContextMenu] = useState<{
@@ -106,6 +115,100 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
   const [lastAnchorHash, setLastAnchorHash] = useState<string | null>(null);
   const [showReleaseNotesModal, setShowReleaseNotesModal] = useState(false);
   const [modalInitialHashes, setModalInitialHashes] = useState<string[]>([]);
+
+  // 小屏幕深度响应式状态：实时观测容器尺寸、支持自动/手动切换上下与左右分栏、可拖拽调节分栏比例、可折叠变更文件栏
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const splitBodyRef = useRef<HTMLDivElement | null>(null);
+  const detailPaneRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(1100);
+  const [detailWidth, setDetailWidth] = useState<number>(600);
+  const [splitPref, setSplitPref] = useState<"auto" | "horizontal" | "vertical">(() => {
+    const saved = localStorage.getItem("gitpulse.graphSplitMode");
+    if (saved === "horizontal" || saved === "vertical" || saved === "auto") {
+      return saved;
+    }
+    return "auto";
+  });
+  const [splitRatio, setSplitRatio] = useState<number>(46);
+  const [draggingSplit, setDraggingSplit] = useState(false);
+  const [showChangedFiles, setShowChangedFiles] = useState(true);
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect.width > 0) {
+          setContainerWidth(entry.contentRect.width);
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const el = detailPaneRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect.width > 0) {
+          setDetailWidth(entry.contentRect.width);
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [selectedCommit, splitPref, containerWidth]);
+
+  // 小屏 (< 960px 可用区宽度) 在 auto 模式下自动采用上下分栏，避免三列挤压导致右侧 Diff 看不见
+  const isVerticalSplit =
+    splitPref === "vertical" || (splitPref === "auto" && containerWidth < 960);
+
+  const toggleSplitDirection = () => {
+    const next = isVerticalSplit ? "horizontal" : "vertical";
+    setSplitPref(next);
+    localStorage.setItem("gitpulse.graphSplitMode", next);
+  };
+
+  // 支持鼠标拖拽调整分栏大小
+  const startSplitDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const host = splitBodyRef.current;
+    if (!host) return;
+    setDraggingSplit(true);
+
+    const onMove = (ev: MouseEvent) => {
+      const rect = host.getBoundingClientRect();
+      if (isVerticalSplit) {
+        if (rect.height <= 0) return;
+        const pct = ((ev.clientY - rect.top) / rect.height) * 100;
+        setSplitRatio(Math.max(24, Math.min(74, pct)));
+      } else {
+        if (rect.width <= 0) return;
+        const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+        setSplitRatio(Math.max(26, Math.min(72, pct)));
+      }
+    };
+
+    const onUp = () => {
+      setDraggingSplit(false);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const graphPanePixelWidth =
+    !selectedCommit || isVerticalSplit
+      ? containerWidth
+      : (containerWidth * splitRatio) / 100;
+
+  // 当详情面板自身宽度较窄 (< 560px，如小屏强制左右分栏) 时，自动将「变更文件列表」叠放在 Diff 上方，杜绝 Diff 被挤压截断
+  const stackFilesAboveDiff = !isVerticalSplit && detailWidth > 0 && detailWidth < 560;
+  const isCompactToolbar = containerWidth < 880;
 
   const selectedSet = useMemo(() => new Set(selectedHashes), [selectedHashes]);
 
@@ -225,22 +328,38 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
   };
 
   return (
-    <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
-      {/* 顶部筛选工具条 */}
+    <div
+      ref={rootRef}
+      style={{
+        flex: 1,
+        display: "flex",
+        flexDirection: "column",
+        minHeight: 0,
+        minWidth: 0,
+        overflow: "hidden",
+      }}
+    >
+      {/* 顶部筛选工具条（严格自适应宽度，确保小屏下右侧「导出升级清单」等按钮完整显示绝不裁切） */}
       <form
         onSubmit={triggerSearch}
         style={{
           display: "flex",
           alignItems: "center",
-          gap: 8,
-          padding: "7px 12px",
+          gap: 6,
+          padding: "6px 10px",
           background: "var(--bg-panel)",
           borderBottom: "1px solid var(--border-subtle)",
           flexWrap: "wrap",
+          minWidth: 0,
         }}
       >
         <select
           value={filterOptions.allRefs ? "--all" : filterOptions.ref || "HEAD"}
+          style={{
+            maxWidth: isCompactToolbar ? 132 : 185,
+            minWidth: 92,
+            flex: "0 1 auto",
+          }}
           onChange={(e) => {
             const val = e.target.value;
             if (val === "--all") {
@@ -259,17 +378,29 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
           ))}
         </select>
 
-        <div style={{ position: "relative", display: "flex", alignItems: "center", flex: 1, minWidth: 180 }}>
+        <div
+          style={{
+            position: "relative",
+            display: "flex",
+            alignItems: "center",
+            flex: "1 1 135px",
+            minWidth: 110,
+          }}
+        >
           <Search
             size={13}
-            style={{ position: "absolute", left: 8, color: "var(--text-muted)" }}
+            style={{ position: "absolute", left: 8, color: "var(--text-muted)", pointerEvents: "none" }}
           />
           <input
             type="text"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder={tr("搜索提交说明关键字 (回车过滤)...", "Search commit message (Enter to filter)...")}
-            style={{ width: "100%", paddingLeft: 27 }}
+            placeholder={
+              isCompactToolbar
+                ? tr("搜索提交关键字...", "Search commits...")
+                : tr("搜索提交说明关键字 (回车过滤)...", "Search commit message (Enter to filter)...")
+            }
+            style={{ width: "100%", paddingLeft: 26 }}
           />
         </div>
 
@@ -277,13 +408,19 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
           type="text"
           value={authorInput}
           onChange={(e) => setAuthorInput(e.target.value)}
-          placeholder={tr("按作者筛选...", "Filter by author...")}
-          style={{ width: 140 }}
+          placeholder={tr("按作者筛选...", "Author...")}
+          style={{
+            width: isCompactToolbar ? 98 : 132,
+            minWidth: 80,
+            flex: "0 1 auto",
+          }}
         />
 
         {filterOptions.filePath && (
-          <span className="badge badge-accent">
-            {tr("路径", "Path")}: {filterOptions.filePath}
+          <span className="badge badge-accent" style={{ maxWidth: 200 }}>
+            <span className="truncate">
+              {tr("路径", "Path")}: {filterOptions.filePath}
+            </span>
             <button
               type="button"
               className="btn-ghost"
@@ -295,13 +432,14 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
           </span>
         )}
 
-        <button type="submit" className="btn">
+        <button type="submit" className="btn" style={{ flexShrink: 0 }}>
           {tr("筛选", "Filter")}
         </button>
         {(searchInput || authorInput || filterOptions.filePath) && (
           <button
             type="button"
             className="btn-ghost"
+            style={{ flexShrink: 0 }}
             onClick={() => {
               setSearchInput("");
               setAuthorInput("");
@@ -312,7 +450,34 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
           </button>
         )}
 
-        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
+        <div
+          style={{
+            marginLeft: "auto",
+            display: "flex",
+            alignItems: "center",
+            gap: 5,
+            flexWrap: "wrap",
+            minWidth: 0,
+          }}
+        >
+          {selectedCommit && (
+            <button
+              type="button"
+              className="btn"
+              onClick={toggleSplitDirection}
+              title={
+                isVerticalSplit
+                  ? tr("当前为上下分栏（小屏推荐），点击切换为左右分栏", "Switch to Left-Right split")
+                  : tr("当前为左右分栏，点击切换为上下分栏（小屏推荐）", "Switch to Top-Bottom split")
+              }
+            >
+              {isVerticalSplit ? <Columns2 size={13} /> : <Rows2 size={13} />}
+              <span className="hide-on-narrow">
+                {isVerticalSplit ? tr("左右分栏", "Side Split") : tr("上下分栏", "Stack Split")}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             className={`btn ${batchSelectMode ? "btn-primary" : ""}`}
@@ -323,7 +488,11 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
             )}
           >
             <ListChecks size={13} />
-            {batchSelectMode ? tr("退出勾选", "Done Selecting") : tr("批量勾选", "Multi-Select")}
+            {batchSelectMode
+              ? tr("退出勾选", "Done")
+              : isCompactToolbar
+              ? tr("勾选", "Select")
+              : tr("批量勾选", "Multi-Select")}
           </button>
 
           {selectedHashes.length > 0 && (
@@ -352,26 +521,46 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
           >
             <FileOutput size={13} />
             {selectedHashes.length > 0
-              ? tr(`导出升级清单 (${selectedHashes.length})`, `Export Notes (${selectedHashes.length})`)
+              ? isCompactToolbar
+                ? tr(`导出 (${selectedHashes.length})`, `Export (${selectedHashes.length})`)
+                : tr(`导出升级清单 (${selectedHashes.length})`, `Export Notes (${selectedHashes.length})`)
+              : isCompactToolbar
+              ? tr("导出清单", "Export")
               : tr("导出升级清单", "Export Release Notes")}
           </button>
         </div>
       </form>
 
-      {/* 上下或左右分栏：左侧提交拓扑树，右侧选中提交详情 + Diff */}
-      <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
-        {/* 左侧拓扑图谱列表 */}
+      {/* 自适应上下或左右分栏：左侧/上方提交拓扑树，右侧/下方选中提交详情 + Diff */}
+      <div
+        ref={splitBodyRef}
+        style={{
+          flex: 1,
+          display: "flex",
+          flexDirection: selectedCommit && isVerticalSplit ? "column" : "row",
+          minHeight: 0,
+          minWidth: 0,
+          overflow: "hidden",
+        }}
+      >
+        {/* 拓扑图谱列表 */}
         <div
           style={{
-            width: selectedCommit ? "50%" : "100%",
-            borderRight: selectedCommit ? "1px solid var(--border-subtle)" : "none",
+            width: !selectedCommit || isVerticalSplit ? "100%" : `${splitRatio}%`,
+            height: selectedCommit && isVerticalSplit ? `${splitRatio}%` : "100%",
+            borderRight:
+              selectedCommit && !isVerticalSplit ? "1px solid var(--border-subtle)" : "none",
+            borderBottom:
+              selectedCommit && isVerticalSplit ? "1px solid var(--border-subtle)" : "none",
             display: "flex",
             flexDirection: "column",
-            minHeight: 0,
-            minWidth: 420,
+            minHeight: selectedCommit && isVerticalSplit ? 130 : 0,
+            minWidth: selectedCommit && !isVerticalSplit ? 235 : 0,
+            flexShrink: 0,
+            overflow: "hidden",
           }}
         >
-          <div style={{ flex: 1, overflowY: "auto" }}>
+          <div style={{ flex: 1, overflowY: "auto", overflowX: "hidden" }}>
             {loading && commits.length === 0 ? (
               <div style={{ padding: 32, textAlign: "center", color: "var(--text-muted)" }}>
                 {tr("正在构建拓扑提交树...", "Building commit graph...")}
@@ -387,11 +576,14 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
                   const isMultiSelected = selectedSet.has(c.hash);
                   const showCheckboxes = batchSelectMode || selectedHashes.length > 0;
                   const lanesCnt = Math.max(c.maxLanes, c.lane + 1, 1);
-                  const svgWidth = Math.min(Math.max(lanesCnt * LANE_WIDTH + 14, 38), 220);
+                  const maxSvgW = graphPanePixelWidth < 460 ? 130 : 220;
+                  const svgWidth = Math.min(Math.max(lanesCnt * LANE_WIDTH + 14, 36), maxSvgW);
                   const cx = c.lane * LANE_WIDTH + 14;
                   const cy = ROW_HEIGHT / 2;
                   const nodeColor = GRAPH_COLORS[c.colorIndex % GRAPH_COLORS.length];
                   const incoming = incomingLanesByRow[rowIdx] || [];
+                  const showDateCol = graphPanePixelWidth >= 510;
+                  const showAuthorCol = graphPanePixelWidth >= 380;
 
                   return (
                     <div
@@ -402,6 +594,7 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
                           ? { background: "rgba(59, 130, 246, 0.14)" }
                           : undefined
                       }
+                      title={`${c.shortHash} · ${c.authorName} (${c.relativeDate})\n${c.subject}`}
                       onClick={(e) => {
                         if (batchSelectMode || e.ctrlKey || e.metaKey || e.shiftKey) {
                           toggleCommitSelection(c.hash, e.shiftKey);
@@ -510,8 +703,9 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
                           flex: 1,
                           display: "flex",
                           alignItems: "center",
-                          gap: 6,
+                          gap: 5,
                           minWidth: 0,
+                          overflow: "hidden",
                         }}
                       >
                         {c.refs.map((ref, rIdx) => {
@@ -520,19 +714,28 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
                           if (ref.type === "tag") cls = "badge-warning";
                           if (ref.isCurrent) cls = "badge-success";
                           return (
-                            <span key={rIdx} className={`badge ${cls}`} style={{ flexShrink: 0 }}>
-                              {ref.isCurrent && <Check size={10} />}
-                              {ref.type === "tag" && <Tag size={10} />}
-                              {ref.shortName}
+                            <span
+                              key={rIdx}
+                              className={`badge ${cls}`}
+                              style={{
+                                flexShrink: 0,
+                                maxWidth: graphPanePixelWidth < 460 ? 88 : 135,
+                              }}
+                              title={ref.shortName}
+                            >
+                              {ref.isCurrent && <Check size={10} style={{ flexShrink: 0 }} />}
+                              {ref.type === "tag" && <Tag size={10} style={{ flexShrink: 0 }} />}
+                              <span className="truncate">{ref.shortName}</span>
                             </span>
                           );
                         })}
                         <span
                           className="truncate"
                           style={{
+                            flex: 1,
+                            minWidth: 40,
                             fontWeight: c.refs.some((r) => r.isCurrent) ? 600 : 400,
                           }}
-                          title={c.subject}
                         >
                           {c.subject}
                         </span>
@@ -543,26 +746,31 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
                         style={{
                           display: "flex",
                           alignItems: "center",
-                          gap: 10,
+                          gap: 7,
                           flexShrink: 0,
+                          marginLeft: 6,
                           color: "var(--text-secondary)",
                           fontSize: 11.5,
                         }}
                       >
-                        <span className="truncate" style={{ maxWidth: 95 }}>
-                          {c.authorName}
-                        </span>
-                        <span style={{ width: 78, textAlign: "right", color: "var(--text-muted)" }}>
-                          {c.relativeDate}
-                        </span>
-                        <span className="mono" style={{ color: "var(--accent)", width: 56 }}>
+                        {showAuthorCol && (
+                          <span className="truncate" style={{ maxWidth: 82 }}>
+                            {c.authorName}
+                          </span>
+                        )}
+                        {showDateCol && (
+                          <span style={{ width: 72, textAlign: "right", color: "var(--text-muted)" }}>
+                            {c.relativeDate}
+                          </span>
+                        )}
+                        <span className="mono" style={{ color: "var(--accent)", width: 54 }}>
                           {c.shortHash}
                         </span>
                         <button
                           className="btn-ghost"
                           style={{ padding: "2px 4px" }}
                           onClick={(e) => openMenuAt(e, c)}
-                          title="对此提交执行 Git 操作 (右键亦可打开)"
+                          title={tr("对此提交执行 Git 操作 (右键亦可打开)", "Commit Git actions")}
                         >
                           <MoreHorizontal size={14} />
                         </button>
@@ -583,37 +791,115 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
           </div>
         </div>
 
-        {/* 右侧：选中提交的完整元信息、变更文件列表及单文件 Diff */}
+        {/* 可拖拽分栏手柄 */}
         {selectedCommit && (
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 }}>
+          <div
+            className={`${isVerticalSplit ? "pane-resizer-h" : "pane-resizer-v"} ${
+              draggingSplit ? "dragging" : ""
+            }`}
+            onMouseDown={startSplitDrag}
+            title={tr("按住拖拽调整分栏比例", "Drag to resize split panes")}
+          />
+        )}
+
+        {/* 右侧 / 下方：选中提交的完整元信息、变更文件列表及单文件 Diff */}
+        {selectedCommit && (
+          <div
+            ref={detailPaneRef}
+            style={{
+              flex: 1,
+              display: "flex",
+              flexDirection: "column",
+              minWidth: 0,
+              minHeight: 0,
+              overflow: "hidden",
+            }}
+          >
             {/* 提交元信息卡片 */}
             <div
               style={{
-                padding: "10px 14px",
+                padding: "7px 12px",
                 background: "var(--bg-panel)",
                 borderBottom: "1px solid var(--border-subtle)",
                 display: "flex",
                 flexDirection: "column",
-                gap: 6,
+                gap: 4,
+                minWidth: 0,
               }}
             >
-              <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
-                <div style={{ fontWeight: 600, fontSize: 13.5 }}>{selectedCommit.subject}</div>
-                <button
-                  className="btn btn-xs"
-                  onClick={() => onCopyText(selectedCommit.hash, "提交 Hash")}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  minWidth: 0,
+                }}
+              >
+                <div
+                  className="truncate"
+                  style={{ fontWeight: 600, fontSize: 13, flex: 1, minWidth: 0 }}
+                  title={selectedCommit.subject}
                 >
-                  <Copy size={11} /> {selectedCommit.shortHash}
-                </button>
+                  {selectedCommit.subject}
+                </div>
+
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() => setShowChangedFiles((v) => !v)}
+                    title={
+                      showChangedFiles
+                        ? tr("收起变更文件列表以最大化代码差异视图", "Collapse changed files list")
+                        : tr("展开变更文件列表", "Show changed files list")
+                    }
+                  >
+                    {stackFilesAboveDiff ? (
+                      showChangedFiles ? (
+                        <ChevronUp size={11} />
+                      ) : (
+                        <ChevronDown size={11} />
+                      )
+                    ) : showChangedFiles ? (
+                      <PanelLeftClose size={11} />
+                    ) : (
+                      <PanelLeftOpen size={11} />
+                    )}
+                    {tr("文件", "Files")} ({selectedCommit.files.length})
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() => onCopyText(selectedCommit.hash, "提交 Hash")}
+                    title={tr("复制完整 Commit Hash", "Copy full commit hash")}
+                  >
+                    <Copy size={11} /> {selectedCommit.shortHash}
+                  </button>
+
+                  {onCloseCommitDetail && (
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      style={{ padding: "2px 4px" }}
+                      onClick={onCloseCommitDetail}
+                      title={tr("关闭提交详情面板", "Close commit detail")}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
               </div>
 
               {selectedCommit.body && (
                 <pre
                   style={{
-                    fontSize: 12,
+                    fontSize: 11.5,
                     color: "var(--text-secondary)",
                     whiteSpace: "pre-wrap",
-                    maxHeight: 80,
+                    wordBreak: "break-word",
+                    maxHeight: 64,
                     overflowY: "auto",
                   }}
                 >
@@ -625,14 +911,21 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 14,
+                  gap: "4px 12px",
                   flexWrap: "wrap",
                   fontSize: 11.5,
                   color: "var(--text-secondary)",
+                  minWidth: 0,
                 }}
               >
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                  <User size={12} /> {selectedCommit.authorName} &lt;{selectedCommit.authorEmail}&gt;
+                <span
+                  className="truncate"
+                  style={{ display: "inline-flex", alignItems: "center", gap: 4, maxWidth: "100%" }}
+                >
+                  <User size={12} style={{ flexShrink: 0 }} />
+                  <span className="truncate">
+                    {selectedCommit.authorName} &lt;{selectedCommit.authorEmail}&gt;
+                  </span>
                 </span>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                   <Clock size={12} /> {selectedCommit.authorDate}
@@ -643,6 +936,7 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
                     {selectedCommit.parents.map((p) => (
                       <button
                         key={p}
+                        type="button"
                         className="btn-ghost btn-xs mono"
                         style={{ color: "var(--accent)" }}
                         onClick={() => onSelectCommit(p)}
@@ -655,57 +949,83 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
               </div>
             </div>
 
-            {/* 下半部：提交变更文件列表 + Diff */}
-            <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
-              <div
-                style={{
-                  width: 245,
-                  flexShrink: 0,
-                  borderRight: "1px solid var(--border-subtle)",
-                  background: "var(--bg-elevated)",
-                  overflowY: "auto",
-                  padding: 6,
-                }}
-              >
+            {/* 下半部：提交变更文件列表 + Diff（窄面板自动上下堆叠，宽面板左右并排） */}
+            <div
+              style={{
+                flex: 1,
+                display: "flex",
+                flexDirection: stackFilesAboveDiff ? "column" : "row",
+                minHeight: 0,
+                minWidth: 0,
+                overflow: "hidden",
+              }}
+            >
+              {showChangedFiles && (
                 <div
-                  style={{
-                    padding: "4px 6px 6px 6px",
-                    fontSize: 11.5,
-                    fontWeight: 600,
-                    color: "var(--text-secondary)",
-                    display: "flex",
-                    justifyContent: "space-between",
-                  }}
+                  style={
+                    stackFilesAboveDiff
+                      ? {
+                          width: "100%",
+                          maxHeight: 118,
+                          flexShrink: 0,
+                          borderBottom: "1px solid var(--border-subtle)",
+                          background: "var(--bg-elevated)",
+                          overflowY: "auto",
+                          padding: "4px 6px",
+                        }
+                      : {
+                          width: "clamp(165px, 26%, 240px)",
+                          flexShrink: 0,
+                          borderRight: "1px solid var(--border-subtle)",
+                          background: "var(--bg-elevated)",
+                          overflowY: "auto",
+                          padding: 6,
+                        }
+                  }
                 >
-                  <span>{tr("变更文件", "Changed Files")} ({selectedCommit.files.length})</span>
-                  <span>
-                    <span style={{ color: "var(--success)" }}>+{selectedCommit.totalAdded}</span>{" "}
-                    <span style={{ color: "var(--danger)" }}>-{selectedCommit.totalDeleted}</span>
-                  </span>
-                </div>
+                  <div
+                    style={{
+                      padding: "2px 6px 5px 6px",
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      color: "var(--text-secondary)",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: 6,
+                    }}
+                  >
+                    <span className="truncate">
+                      {tr("变更文件", "Changed Files")} ({selectedCommit.files.length})
+                    </span>
+                    <span style={{ flexShrink: 0 }}>
+                      <span style={{ color: "var(--success)" }}>+{selectedCommit.totalAdded}</span>{" "}
+                      <span style={{ color: "var(--danger)" }}>-{selectedCommit.totalDeleted}</span>
+                    </span>
+                  </div>
 
-                {selectedCommit.files.map((f) => {
-                  const active = selectedCommitFile === f.path;
-                  return (
-                    <div
-                      key={f.path}
-                      className={`tree-row ${active ? "selected" : ""}`}
-                      onClick={() => onSelectCommitFile(selectedCommit.hash, f.path)}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
-                        <FileDiff size={12} />
-                        <span className="truncate" title={f.path}>
-                          {f.path}
+                  {selectedCommit.files.map((f) => {
+                    const active = selectedCommitFile === f.path;
+                    return (
+                      <div
+                        key={f.path}
+                        className={`tree-row ${active ? "selected" : ""}`}
+                        onClick={() => onSelectCommitFile(selectedCommit.hash, f.path)}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0, flex: 1 }}>
+                          <FileDiff size={12} style={{ flexShrink: 0 }} />
+                          <span className="truncate" title={f.path}>
+                            {f.path}
+                          </span>
+                        </div>
+                        <span className="mono" style={{ fontSize: 11, flexShrink: 0 }}>
+                          <span style={{ color: "var(--success)" }}>+{f.additions}</span>{" "}
+                          <span style={{ color: "var(--danger)" }}>-{f.deletions}</span>
                         </span>
                       </div>
-                      <span className="mono" style={{ fontSize: 11, flexShrink: 0 }}>
-                        <span style={{ color: "var(--success)" }}>+{f.additions}</span>{" "}
-                        <span style={{ color: "var(--danger)" }}>-{f.deletions}</span>
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
 
               <DiffViewer diff={commitFileDiff} loading={diffLoading} stageArea="commit" />
             </div>

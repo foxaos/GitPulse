@@ -398,10 +398,12 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       <div
         style={{
           flex: 1,
+          minWidth: 0,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           color: "var(--text-muted)",
+          padding: 16,
         }}
       >
         {tr("正在加载差异对比...", "Loading diff...")}
@@ -414,11 +416,14 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       <div
         style={{
           flex: 1,
+          minWidth: 0,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
           gap: 8,
+          padding: "16px 20px",
+          textAlign: "center",
           color: "var(--text-muted)",
         }}
       >
@@ -443,22 +448,41 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   };
 
   return (
-    <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, minWidth: 0 }}>
-      {/* 图2 风格顶部文件名栏：左侧彩色状态方标 + 粗体路径，右侧文件操作 + 齿轮菜单 */}
+    <div
+      style={{
+        flex: 1,
+        display: "flex",
+        flexDirection: "column",
+        minHeight: 0,
+        minWidth: 0,
+        overflow: "hidden",
+      }}
+    >
+      {/* 顶部文件名栏：左侧彩色状态方标 + 弹性截断路径，右侧文件操作 + 单双栏 + 齿轮菜单 */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "6px 12px",
+          padding: "5px 10px",
           background: "var(--bg-elevated)",
           borderBottom: "1px solid var(--border-subtle)",
-          gap: 8,
+          gap: 6,
           flexWrap: "wrap",
-          minHeight: 34,
+          minHeight: 33,
+          minWidth: 0,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            flex: "1 1 140px",
+            minWidth: 0,
+            overflow: "hidden",
+          }}
+        >
           {stageArea === "commit" ? (
             <FileCode2 size={15} color="var(--accent)" style={{ flexShrink: 0 }} />
           ) : (
@@ -468,21 +492,25 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
               isDir={Boolean(diff.isDirectory || selectedItem?.isDir)}
             />
           )}
-          <span className="mono truncate" style={{ fontWeight: 700, maxWidth: 420 }} title={diff.filePath}>
+          <span
+            className="mono truncate"
+            style={{ fontWeight: 700, minWidth: 0, flex: "0 1 auto" }}
+            title={diff.oldPath ? `${diff.oldPath} → ${diff.filePath}` : diff.filePath}
+          >
             {diff.oldPath ? `${diff.oldPath} → ${diff.filePath}` : diff.filePath}
           </span>
           {!diff.isDirectory && !diff.isBinary && (diff.additions > 0 || diff.deletions > 0) && (
-            <>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
               <span className="badge badge-success">+{diff.additions}</span>
               <span className="badge badge-danger">-{diff.deletions}</span>
-            </>
+            </span>
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", flexShrink: 0 }}>
           {fileActions}
 
-          {/* 视图切换 + 图2 风格齿轮下拉菜单 */}
+          {/* 视图切换 + 齿轮下拉菜单 */}
           <div
             style={{
               display: "inline-flex",
@@ -603,7 +631,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       {interactiveLines && !diff.isConflicted && !diff.isBinary && !diff.isDirectory && diff.hunks.length > 0 && (
         <div
           style={{
-            padding: "4px 12px",
+            padding: "4px 10px",
             fontSize: 11.5,
             color: "var(--text-secondary)",
             background: "var(--bg-panel)",
@@ -617,7 +645,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
         </div>
       )}
 
-      {/* Diff 主体：目录预览 / 图2 二进制与无文本变化面板 / 行级代码块表格 */}
+      {/* Diff 主体：目录预览 / 二进制与无文本变化面板 / 行级代码块表格 */}
       <div className="diff-container mono">
         {diff.isConflicted || stageArea === "conflicted" ? (
           <ConflictResolverPanel
@@ -630,7 +658,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
         ) : diff.isDirectory ? (
           <div
             style={{
-              padding: "36px 24px",
+              padding: "32px 20px",
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
@@ -638,7 +666,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
               fontFamily: "inherit",
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, fontWeight: 700 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, fontWeight: 700, flexWrap: "wrap", justifyContent: "center" }}>
               <Folder size={22} color="var(--accent)" />
               <span>
                 {tr("目录 / 嵌套子仓库：", "Directory / Nested Repository: ")}
@@ -677,6 +705,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                   lineHeight: 1.6,
                   color: "var(--text-secondary)",
                   whiteSpace: "pre-wrap",
+                  wordBreak: "break-word",
                 }}
               >
                 {diff.directorySummary}
@@ -684,21 +713,21 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
             )}
           </div>
         ) : diff.isBinary || diff.hunks.length === 0 ? (
-          /* 完整还原图2 二进制/无文本改变预览界面（打开 '之前' / 打开 '之后'） */
           <div
             style={{
-              padding: "46px 24px",
+              padding: "40px 20px",
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
               justifyContent: "center",
               gap: 14,
+              textAlign: "center",
               fontFamily:
                 '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
             }}
           >
             {repoPath && (
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
                 {!diff.isNew && stageArea !== "untracked" && (
                   <button
                     type="button"
@@ -736,19 +765,19 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
 
             return (
               <div key={hunk.index} className="diff-hunk-block">
-                <div className="diff-hunk-bar" style={{ flexWrap: "wrap", gap: 8 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                    <span style={{ color: "var(--accent)", fontWeight: 600 }}>
+                <div className="diff-hunk-bar" style={{ flexWrap: "wrap", gap: 6 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flex: "1 1 130px", minWidth: 0 }}>
+                    <span style={{ color: "var(--accent)", fontWeight: 600, flexShrink: 0 }}>
                       @@ -{hunk.oldStart},{hunk.oldLines} +{hunk.newStart},{hunk.newLines} @@
                     </span>
                     {hunk.section && (
-                      <span className="truncate" style={{ color: "var(--text-secondary)" }}>
+                      <span className="truncate" style={{ color: "var(--text-secondary)", minWidth: 0 }}>
                         {hunk.section}
                       </span>
                     )}
                   </div>
 
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
                     {selectedInHunk.length > 0 && (
                       <>
                         <span className="badge badge-accent">

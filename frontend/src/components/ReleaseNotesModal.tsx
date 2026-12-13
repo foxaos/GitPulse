@@ -443,8 +443,8 @@ export const ReleaseNotesModal: React.FC<ReleaseNotesModalProps> = ({
         style={{
           width: 980,
           maxWidth: "95vw",
-          height: "84vh",
-          maxHeight: 760,
+          height: "88vh",
+          maxHeight: "94vh",
           display: "flex",
           flexDirection: "column",
         }}
@@ -479,6 +479,7 @@ export const ReleaseNotesModal: React.FC<ReleaseNotesModalProps> = ({
           <div
             style={{
               width: "48%",
+              minWidth: 0,
               borderRight: "1px solid var(--border-subtle)",
               display: "flex",
               flexDirection: "column",
@@ -698,6 +699,7 @@ export const ReleaseNotesModal: React.FC<ReleaseNotesModalProps> = ({
           <div
             style={{
               width: "52%",
+              minWidth: 0,
               display: "flex",
               flexDirection: "column",
               minHeight: 0,
@@ -828,7 +830,7 @@ export const ReleaseNotesModal: React.FC<ReleaseNotesModalProps> = ({
         </div>
 
         {/* 底部操作栏 */}
-        <div className="modal-footer" style={{ justifyContent: "space-between" }}>
+        <div className="modal-footer" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
           <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
             {tr(
               "提示：也可先在提交拓扑树中开启「批量勾选」或使用 Ctrl / Shift 点击快速多选提交。",

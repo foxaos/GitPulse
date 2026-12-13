@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   GitBranch,
   RefreshCw,
@@ -23,11 +23,15 @@ import {
   RotateCcw,
   Check,
   Languages,
+  FolderGit2,
 } from "lucide-react";
 import type { BranchInfo, MainTabKey, RemoteInfo, RepoInfo, RepoStatus } from "../types/git";
 import { useI18n } from "../i18n";
 
 interface TopToolbarProps {
+  reposCount?: number;
+  showRepoSidebar?: boolean;
+  onToggleRepoSidebar?: () => void;
   openRepos: RepoInfo[];
   activeRepo: RepoInfo | null;
   status: RepoStatus | null;
@@ -65,6 +69,9 @@ interface TopToolbarProps {
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
+  reposCount = 0,
+  showRepoSidebar = true,
+  onToggleRepoSidebar,
   openRepos,
   activeRepo,
   status,
@@ -102,8 +109,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 }) => {
   const { lang, toggleLang, tr } = useI18n();
   const [stageMenuOpen, setStageMenuOpen] = useState(false);
+  const [stageAlignRight, setStageAlignRight] = useState(false);
   const stageMenuRef = useRef<HTMLDivElement | null>(null);
   const [pushMenuOpen, setPushMenuOpen] = useState(false);
+  const [pushAlignRight, setPushAlignRight] = useState(false);
   const pushMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -119,6 +128,21 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     window.addEventListener("mousedown", onDocClick);
     return () => window.removeEventListener("mousedown", onDocClick);
   }, [stageMenuOpen, pushMenuOpen]);
+
+  // 动态检测下拉菜单是否靠近窗口右边缘，自动向左对齐，防止小屏下菜单右侧被截断
+  useLayoutEffect(() => {
+    if (stageMenuOpen && stageMenuRef.current) {
+      const rect = stageMenuRef.current.getBoundingClientRect();
+      setStageAlignRight(rect.left + 280 > window.innerWidth - 12);
+    }
+  }, [stageMenuOpen]);
+
+  useLayoutEffect(() => {
+    if (pushMenuOpen && pushMenuRef.current) {
+      const rect = pushMenuRef.current.getBoundingClientRect();
+      setPushAlignRight(rect.left + 300 > window.innerWidth - 12);
+    }
+  }, [pushMenuOpen]);
 
   const localBranches = branches.filter((b) => !b.isRemote);
   const stagedCount = status ? status.staged.length : 0;
@@ -164,9 +188,24 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         </div>
       )}
 
-      {/* 第一行：左侧分支切换与新分支，右侧（靠右对齐）中英文切换、刷新、明亮/暗黑主题切换 */}
+      {/* 第一行：左侧侧边栏开关、分支切换与新分支，右侧中英文切换、刷新、明亮/暗黑主题切换 */}
       <div className="toolbar-row-top">
-        <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>
+          {onToggleRepoSidebar && !showRepoSidebar && (
+            <button
+              className="btn"
+              onClick={onToggleRepoSidebar}
+              title={tr(
+                "展开多仓库工作台侧边栏 (Ctrl/Cmd + B)",
+                "Expand repository sidebar (Ctrl/Cmd + B)"
+              )}
+            >
+              <FolderGit2 size={14} color="var(--accent)" />
+              <span>{tr("仓库栏", "Repos")}</span>
+              {reposCount > 0 && <span className="badge badge-neutral">{reposCount}</span>}
+            </button>
+          )}
+
           <button
             className="btn"
             onClick={onToggleBranchPanel}
@@ -180,15 +219,15 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </button>
 
           {activeRepo && status && (
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <GitBranch size={14} color="var(--accent)" />
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+              <GitBranch size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
               <select
                 value={status.detached ? "" : status.currentBranch}
                 onChange={(e) => {
                   if (e.target.value) onQuickSwitchBranch(e.target.value);
                 }}
                 disabled={busy}
-                style={{ fontWeight: 600, minWidth: 145 }}
+                style={{ fontWeight: 600, minWidth: 105, maxWidth: 210 }}
                 title={tr("快速切换本地分支", "Quick switch local branch")}
               >
                 {status.detached && (
@@ -219,8 +258,9 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           style={{
             display: "flex",
             alignItems: "center",
-            gap: 6,
+            gap: 5,
             marginLeft: "auto",
+            flexShrink: 0,
           }}
         >
           <button
@@ -230,7 +270,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               "切换界面语言为英文 (Switch to English)",
               "切换界面语言为中文 (Switch to Chinese)"
             )}
-            style={{ padding: "0 10px", fontWeight: 600 }}
+            style={{ padding: "0 9px", fontWeight: 600 }}
           >
             <Languages size={14} color="var(--accent)" />
             <span>{lang === "zh" ? "中文 / EN" : "EN / 中文"}</span>
@@ -273,7 +313,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         >
           <Command size={13} color="var(--accent)" />
           <span>{tr("命令面板", "Commands")}</span>
-          <span className="badge badge-neutral mono">⌘K</span>
+          <span className="badge badge-neutral mono hide-on-compact">⌘K</span>
         </button>
 
         {activeRepo && status && (
@@ -283,7 +323,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 width: 1,
                 height: 18,
                 background: "var(--border-subtle)",
-                margin: "0 2px",
+                margin: "0 1px",
               }}
             />
 
@@ -296,8 +336,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 "Fetch all remotes and prune stale refs (git fetch --all --prune --tags)"
               )}
             >
-              <RefreshCw size={13} className={busy ? "spin" : ""} />{" "}
-              {tr("抓取 Fetch", "Fetch")}
+              <RefreshCw size={13} className={busy ? "spin" : ""} />
+              {lang === "zh" ? (
+                <span>
+                  抓取<span className="hide-on-compact"> Fetch</span>
+                </span>
+              ) : (
+                <span>Fetch</span>
+              )}
             </button>
 
             <div className="toolbar-split-group">
@@ -318,7 +364,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 }
               >
                 <ArrowDownToLine size={13} color="var(--accent)" />
-                {tr("拉取 Pull", "Pull")}
+                {lang === "zh" ? (
+                  <span>
+                    拉取<span className="hide-on-compact"> Pull</span>
+                  </span>
+                ) : (
+                  <span>Pull</span>
+                )}
                 {status.behind > 0 && (
                   <span className="badge badge-warning">↓{status.behind}</span>
                 )}
@@ -327,7 +379,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 className="btn"
                 style={{
                   borderLeft: "none",
-                  padding: "0 8px",
+                  padding: "0 7px",
                   fontSize: 11.5,
                   color: pullRebase ? "var(--accent)" : "var(--text-secondary)",
                 }}
@@ -341,7 +393,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               </button>
             </div>
 
-            {/* 等高对齐的暂存组合按钮（主按钮与下拉箭头严格同高 30px） */}
+            {/* 等高对齐的暂存组合按钮 */}
             <div ref={stageMenuRef} className="toolbar-split-group">
               <button
                 className="btn-success"
@@ -353,7 +405,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 )}
               >
                 <FilePlus2 size={13} />
-                {tr("暂存 Stage", "Stage")}
+                {lang === "zh" ? (
+                  <span>
+                    暂存<span className="hide-on-compact"> Stage</span>
+                  </span>
+                ) : (
+                  <span>Stage</span>
+                )}
                 {unstagedCount > 0 ? (
                   <span
                     className="badge"
@@ -374,7 +432,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 className="btn-success"
                 style={{
                   borderLeft: "1px solid rgba(34, 197, 94, 0.32)",
-                  padding: "0 8px",
+                  padding: "0 7px",
                 }}
                 disabled={busy}
                 onClick={() => setStageMenuOpen((o) => !o)}
@@ -389,7 +447,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                   style={{
                     position: "absolute",
                     top: "calc(100% + 5px)",
-                    left: 0,
+                    left: stageAlignRight ? "auto" : 0,
+                    right: stageAlignRight ? 0 : "auto",
                     minWidth: 265,
                   }}
                 >
@@ -485,7 +544,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 }
               >
                 <ArrowUpFromLine size={13} />
-                {tr("推送 Push", "Push")}
+                {lang === "zh" ? (
+                  <span>
+                    推送<span className="hide-on-compact"> Push</span>
+                  </span>
+                ) : (
+                  <span>Push</span>
+                )}
                 {status.ahead > 0 && (
                   <span
                     className="badge"
@@ -511,7 +576,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 className="btn-primary"
                 style={{
                   borderLeft: "1px solid rgba(255, 255, 255, 0.26)",
-                  padding: "0 8px",
+                  padding: "0 7px",
                 }}
                 disabled={busy}
                 onClick={() => setPushMenuOpen((o) => !o)}
@@ -526,7 +591,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                   style={{
                     position: "absolute",
                     top: "calc(100% + 5px)",
-                    left: 0,
+                    left: pushAlignRight ? "auto" : 0,
+                    right: pushAlignRight ? 0 : "auto",
                     minWidth: 285,
                   }}
                 >
@@ -602,8 +668,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               disabled={busy}
               title={tr("管理工作区储藏箱 (git stash)", "Manage Git Stashes")}
             >
-              <Archive size={13} color="var(--purple)" />{" "}
-              {tr("储藏 Stash", "Stash")}
+              <Archive size={13} color="var(--purple)" />
+              {lang === "zh" ? (
+                <span>
+                  储藏<span className="hide-on-compact"> Stash</span>
+                </span>
+              ) : (
+                <span>Stash</span>
+              )}
               {status.stashCount > 0 && (
                 <span className="badge badge-neutral">{status.stashCount}</span>
               )}
@@ -618,8 +690,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 "Configure Remote URLs & Credentials (git remote)"
               )}
             >
-              <Globe size={13} color="var(--accent)" />{" "}
-              {tr("远程源", "Remotes")}
+              <Globe size={13} color="var(--accent)" />
+              <span>{tr("远程源", "Remotes")}</span>
               {remotes.length > 0 && (
                 <span className="badge badge-neutral">{remotes.length}</span>
               )}
@@ -678,12 +750,21 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           <button
             className={`nav-pill ${activeTab === "toolbox" ? "active" : ""}`}
             onClick={() => onSwitchTab("toolbox")}
-          >
-            <Wrench size={14} />
-            {tr(
+            title={tr(
               "高级工具箱 (时光机 / 工作树 / 子模块 / 二分排错 / 配置)",
               "Toolbox (Reflog / Worktrees / Submodules / Bisect / Settings)"
             )}
+          >
+            <Wrench size={14} />
+            <span>
+              {tr("高级工具箱", "Toolbox")}
+              <span className="hide-on-compact">
+                {tr(
+                  " (时光机 / 工作树 / 子模块 / 二分排错 / 配置)",
+                  " (Reflog / Worktrees / Submodules / Bisect / Settings)"
+                )}
+              </span>
+            </span>
           </button>
         </nav>
       )}

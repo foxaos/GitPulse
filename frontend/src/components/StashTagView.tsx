@@ -33,7 +33,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
   onRefreshAll,
   onToast,
 }) => {
-  const { lang, toggleLang, tr } = useI18n();
+  const { tr } = useI18n();
   const [section, setSection] = useState<"stash" | "tag">("stash");
 
   // Stash 状态
@@ -119,16 +119,17 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
   };
 
   return (
-    <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
+    <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, minWidth: 0, overflow: "hidden" }}>
       {/* 子栏切换 */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           gap: 8,
-          padding: "8px 14px",
+          padding: "7px 12px",
           background: "var(--bg-panel)",
           borderBottom: "1px solid var(--border-subtle)",
+          flexWrap: "wrap",
         }}
       >
         <button
@@ -146,23 +147,25 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
       </div>
 
       {section === "stash" ? (
-        <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
+        <div style={{ flex: 1, display: "flex", minHeight: 0, minWidth: 0, overflow: "hidden" }}>
           {/* 左：新建储藏 + 储藏列表 */}
           <div
             style={{
-              width: 390,
+              width: "clamp(250px, 34vw, 380px)",
+              maxWidth: "50%",
               flexShrink: 0,
               borderRight: "1px solid var(--border-subtle)",
               background: "var(--bg-panel)",
               display: "flex",
               flexDirection: "column",
               minHeight: 0,
+              minWidth: 0,
             }}
           >
             <form
               onSubmit={handleSaveStash}
               style={{
-                padding: 12,
+                padding: 10,
                 borderBottom: "1px solid var(--border-subtle)",
                 display: "flex",
                 flexDirection: "column",
@@ -174,9 +177,9 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                 type="text"
                 value={stashMsg}
                 onChange={(e) => setStashMsg(e.target.value)}
-                placeholder={tr("输入储藏备注（例如：开发中途临时切分支修Bug）", "Stash message (e.g. WIP before hotfix)")}
+                placeholder={tr("输入储藏备注（如：临时切分支修Bug）", "Stash message (e.g. WIP before hotfix)")}
               />
-              <div style={{ display: "flex", gap: 12, fontSize: 12, color: "var(--text-secondary)" }}>
+              <div style={{ display: "flex", gap: "6px 12px", flexWrap: "wrap", fontSize: 12, color: "var(--text-secondary)" }}>
                 <label style={{ display: "flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
                   <input
                     type="checkbox"
@@ -194,7 +197,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                   {tr("保留已暂存区 (--keep-index)", "Keep staged (--keep-index)")}
                 </label>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                 <button type="submit" className="btn-primary" disabled={busy}>
                   <Plus size={13} /> {tr("立即储藏当前变更", "Save Stash")}
                 </button>
@@ -222,7 +225,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
 
             <div style={{ flex: 1, overflowY: "auto", padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
               {stashes.length === 0 ? (
-                <div style={{ padding: 26, textAlign: "center", color: "var(--text-muted)" }}>
+                <div style={{ padding: 24, textAlign: "center", color: "var(--text-muted)" }}>
                   {tr("储藏箱为空。当您需要临时切换分支但又不想提交半成品代码时，可一键储藏。", "No stashes saved yet. Stash uncommitted changes anytime before switching branches.")}
                 </div>
               ) : (
@@ -245,13 +248,13 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                         gap: 6,
                       }}
                     >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
                         <span className="badge badge-accent mono">{st.ref}</span>
                         <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
                           {st.relativeDate}
                         </span>
                       </div>
-                      <div style={{ fontWeight: 500 }}>{st.message}</div>
+                      <div style={{ fontWeight: 500, wordBreak: "break-word" }}>{st.message}</div>
                       {st.branch && (
                         <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
                           来源分支: <span className="mono">{st.branch}</span>
@@ -259,7 +262,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                       )}
 
                       <div
-                        style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 2 }}
+                        style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 2 }}
                         onClick={(e) => e.stopPropagation()}
                       >
                         <button
@@ -277,7 +280,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                           }}
                           title="恢复修改到工作区，并从储藏箱移除该条记录 (git stash pop)"
                         >
-                          <Play size={11} /> {tr("弹出恢复 (Pop)", "Pop")}
+                          <Play size={11} /> {tr("弹出恢复", "Pop")}
                         </button>
 
                         <button
@@ -293,7 +296,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                           }}
                           title="恢复修改到工作区，同时保留该条储藏备份 (git stash apply)"
                         >
-                          <Download size={11} /> {tr("应用保留 (Apply)", "Apply")}
+                          <Download size={11} /> {tr("应用保留", "Apply")}
                         </button>
 
                         <button
@@ -320,7 +323,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
           </div>
 
           {/* 右：储藏内容差异预览 & 从储藏转新建分支 */}
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, overflow: "hidden" }}>
             {selectedStash ? (
               <>
                 <div
@@ -341,13 +344,13 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                     </span>{" "}
                     {tr("差异补丁预览", "Stash Diff Preview")}
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                     <input
                       type="text"
                       value={newBranchFromStash}
                       onChange={(e) => setNewBranchFromStash(e.target.value)}
                       placeholder={tr("新分支名...", "New branch name...")}
-                      style={{ width: 150 }}
+                      style={{ width: 135 }}
                     />
                     <button
                       className="btn btn-xs"
@@ -379,7 +382,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                   style={{
                     flex: 1,
                     overflow: "auto",
-                    padding: 14,
+                    padding: 12,
                     fontSize: 12,
                     lineHeight: 1.55,
                   }}
@@ -394,6 +397,8 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
+                  padding: 20,
+                  textAlign: "center",
                   color: "var(--text-muted)",
                 }}
               >
@@ -404,15 +409,17 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
         </div>
       ) : (
         /* ==================== 版本标签中心 (Tags) ==================== */
-        <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
+        <div style={{ flex: 1, display: "flex", minHeight: 0, minWidth: 0, overflow: "hidden" }}>
           <form
             onSubmit={handleCreateTag}
             style={{
-              width: 340,
+              width: "clamp(245px, 32vw, 340px)",
+              maxWidth: "48%",
               flexShrink: 0,
               borderRight: "1px solid var(--border-subtle)",
               background: "var(--bg-panel)",
-              padding: 14,
+              padding: 12,
+              overflowY: "auto",
               display: "flex",
               flexDirection: "column",
               gap: 10,
@@ -429,7 +436,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
               />
             </div>
             <div className="form-field">
-              <label>{tr("目标提交或分支 (默认当前 HEAD)", "Target Commit or Ref (default HEAD)")}</label>
+              <label>{tr("目标提交或分支 (默认 HEAD)", "Target Commit or Ref (default HEAD)")}</label>
               <input
                 type="text"
                 value={tagTarget}
@@ -438,7 +445,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
               />
             </div>
             <div className="form-field">
-              <label>{tr("附注说明 (填写则生成标准附注标签 -a -m)", "Annotation Message (-a -m)")}</label>
+              <label>{tr("附注说明 (填写则生成附注标签 -a -m)", "Annotation Message (-a -m)")}</label>
               <textarea
                 rows={3}
                 value={tagMessage}
@@ -476,10 +483,12 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                 checked={pushTagNow}
                 onChange={(e) => setPushTagNow(e.target.checked)}
               />
-              {tr(
-                `创建后立即推送到远程 ${selectedRemote || "(默认远程源)"}`,
-                `Push tag to ${selectedRemote || "remote"} immediately`
-              )}
+              <span>
+                {tr(
+                  `创建后立即推送到远程 ${selectedRemote || "(默认远程源)"}`,
+                  `Push tag to ${selectedRemote || "remote"} immediately`
+                )}
+              </span>
             </label>
             <button
               type="submit"
@@ -495,7 +504,7 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                 type="button"
                 className="btn"
                 disabled={busy}
-                style={{ justifyContent: "center", marginTop: 6 }}
+                style={{ justifyContent: "center", marginTop: 4 }}
                 onClick={async () => {
                   try {
                     await gitApi.pushTag(repoPath, selectedRemote, "--tags");
@@ -514,12 +523,8 @@ export const StashTagView: React.FC<StashTagViewProps> = ({
                         errMsg.toLowerCase().includes("clobber")) &&
                       window.confirm(
                         tr(
-                          `${errMsg}
-
-是否以本地标签为准强制覆盖更新远端所有同名标签 (git push --force --tags)？`,
-                          `${errMsg}
-
-Force overwrite existing remote tags with local tags (git push --force --tags)?`
+                          `${errMsg}\n\n是否以本地标签为准强制覆盖更新远端所有同名标签 (git push --force --tags)？`,
+                          `${errMsg}\n\nForce overwrite existing remote tags with local tags (git push --force --tags)?`
                         )
                       )
                     ) {
@@ -540,12 +545,12 @@ Force overwrite existing remote tags with local tags (git push --force --tags)?`
                 }}
               >
                 <UploadCloud size={14} />{" "}
-                {tr("一键推送所有标签到远程 (--tags)", "Push All Tags to Remote (--tags)")}
+                {tr("一键推送所有标签 (--tags)", "Push All Tags (--tags)")}
               </button>
             )}
           </form>
 
-          <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+          <div style={{ flex: 1, overflowY: "auto", padding: 12, minWidth: 0 }}>
             {tags.length === 0 ? (
               <div style={{ padding: 32, textAlign: "center", color: "var(--text-muted)" }}>
                 {tr("当前仓库尚无任何版本标签", "No tags in this repository")}
@@ -556,18 +561,19 @@ Force overwrite existing remote tags with local tags (git push --force --tags)?`
                   <div
                     key={t.name}
                     style={{
-                      padding: "10px 14px",
+                      padding: "10px 12px",
                       borderRadius: 8,
                       background: "var(--bg-panel)",
                       border: "1px solid var(--border-subtle)",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
-                      gap: 12,
+                      gap: 10,
+                      flexWrap: "wrap",
                     }}
                   >
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <div style={{ minWidth: 0, flex: "1 1 180px" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
                         <span className="badge badge-warning" style={{ fontSize: 12.5 }}>
                           <Tag size={11} /> {t.name}
                         </span>
@@ -589,6 +595,7 @@ Force overwrite existing remote tags with local tags (git push --force --tags)?`
                             marginTop: 4,
                             color: "var(--text-secondary)",
                             fontSize: 12,
+                            wordBreak: "break-word",
                           }}
                         >
                           {t.message}
@@ -596,7 +603,7 @@ Force overwrite existing remote tags with local tags (git push --force --tags)?`
                       )}
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                       <button
                         className="btn btn-xs"
                         onClick={async () => {

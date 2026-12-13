@@ -83,7 +83,11 @@ export const App: React.FC = () => {
   const [toolboxSection, setToolboxSection] = useState<
     "reflog" | "worktrees" | "submodules" | "bisect" | "settings"
   >("reflog");
-  const [showBranchPanel, setShowBranchPanel] = useState(true);
+  const [showRepoSidebar, setShowRepoSidebar] = useState(true);
+  // 小屏笔记本 (< 1160px) 默认自动收起二级分支侧栏以保证主工作区与 Diff 宽敞清晰，随时可在顶栏一键展开
+  const [showBranchPanel, setShowBranchPanel] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1160 : true
+  );
   const [pullRebase, setPullRebase] = useState(false);
   const [pushTags, setPushTags] = useState<boolean>(() => {
     const saved = localStorage.getItem("gitpulse.pushTags");
@@ -394,15 +398,24 @@ export const App: React.FC = () => {
     };
   }, [activeRepo]);
 
-  // 全局键盘快捷键 (Ctrl/Cmd + K 打开命令面板, Ctrl/Cmd + J 审计控制台)
+  // 全局键盘快捷键 (Ctrl/Cmd + K 命令面板, Ctrl/Cmd + J 审计控制台, Ctrl/Cmd + B 切换仓库侧边栏)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setShowPalette((p) => !p);
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
-        e.preventDefault();
-        setLogExpanded((p) => !p);
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === "k") {
+          e.preventDefault();
+          setShowPalette((p) => !p);
+        } else if (key === "j") {
+          e.preventDefault();
+          setLogExpanded((p) => !p);
+        } else if (key === "b" && !inEditable) {
+          e.preventDefault();
+          setShowRepoSidebar((p) => !p);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -433,7 +446,6 @@ export const App: React.FC = () => {
     const dir = await gitApi.pickDirectory("选择包含多个项目的工作空间父文件夹");
     if (!dir) return;
 
-    // 立即弹出扫描进度窗口，杜绝多仓库扫描期间无反馈假死感
     setScanImportedNames([]);
     setScanProgress({
       phase: "discovering",
@@ -450,7 +462,6 @@ export const App: React.FC = () => {
     try {
       const added = await gitApi.scanDirectoryForRepos(dir, "");
       if (added && added.length > 0) {
-        // 直接使用本次并发探测好的 RepoInfo 合并更新状态，无需二次全量重扫卡顿
         setRepos((prev) => {
           const byId = new Map<string, RepoInfo>();
           prev.forEach((r) => byId.set(r.id, r));
@@ -564,6 +575,30 @@ export const App: React.FC = () => {
 
   const paletteActions = useMemo<PaletteAction[]>(() => {
     const list: PaletteAction[] = [
+      {
+        id: "act:toggle-repo-sidebar",
+        title: tr(
+          "展开 / 收起左侧多仓库侧边栏 (Ctrl/Cmd + B)",
+          "Toggle Left Repository Sidebar (Ctrl/Cmd + B)"
+        ),
+        category: tr("界面与偏好", "Preferences"),
+        run: () => {
+          setShowPalette(false);
+          setShowRepoSidebar((s) => !s);
+        },
+      },
+      {
+        id: "act:toggle-branch-sidebar",
+        title: tr(
+          "展开 / 收起分支引用树侧边栏",
+          "Toggle Branch & Refs Sidebar"
+        ),
+        category: tr("界面与偏好", "Preferences"),
+        run: () => {
+          setShowPalette(false);
+          setShowBranchPanel((s) => !s);
+        },
+      },
       {
         id: "act:toggle-lang",
         title: tr("切换界面语言 → English", "Switch UI Language → 中文"),
@@ -795,47 +830,53 @@ export const App: React.FC = () => {
   return (
     <div className="app-shell" data-file-drop-target>
       <div className="workspace-body">
-        {/* 最左侧：多仓库工作台侧边栏 */}
-        <RepoSidebar
-          repos={repos}
-          activeRepoId={activeRepoId}
-          busy={busy}
-          onSelectRepo={activateRepo}
-          onAddLocal={handleAddLocalRepo}
-          onScanWorkspace={handleScanWorkspace}
-          onOpenClone={() => setShowCloneModal(true)}
-          onOpenInit={() => setShowInitModal(true)}
-          onFetchAll={handleFetchAll}
-          onToggleStar={async (repo) => {
-            await gitApi.updateRepositoryMeta(
-              repo.id,
-              repo.name,
-              repo.group,
-              !repo.starred
-            );
-            refreshRepoList(false);
-          }}
-          onRemoveRepo={async (repo) => {
-            if (!window.confirm(`从工作台列表移除「${repo.name}」？（不会删除本地代码文件）`))
-              return;
-            await gitApi.removeRepository(repo.id);
-            setOpenRepoIds((prev) => prev.filter((id) => id !== repo.id));
-            const rest = await refreshRepoList(false);
-            if (activeRepoId === repo.id) {
-              setActiveRepoId(rest.length > 0 ? rest[0].id : null);
+        {/* 最左侧：可折叠的多仓库工作台侧边栏 */}
+        {showRepoSidebar && (
+          <RepoSidebar
+            repos={repos}
+            activeRepoId={activeRepoId}
+            busy={busy}
+            onSelectRepo={activateRepo}
+            onAddLocal={handleAddLocalRepo}
+            onScanWorkspace={handleScanWorkspace}
+            onOpenClone={() => setShowCloneModal(true)}
+            onOpenInit={() => setShowInitModal(true)}
+            onFetchAll={handleFetchAll}
+            onCollapse={() => setShowRepoSidebar(false)}
+            onToggleStar={async (repo) => {
+              await gitApi.updateRepositoryMeta(
+                repo.id,
+                repo.name,
+                repo.group,
+                !repo.starred
+              );
+              refreshRepoList(false);
+            }}
+            onRemoveRepo={async (repo) => {
+              if (!window.confirm(`从工作台列表移除「${repo.name}」？（不会删除本地代码文件）`))
+                return;
+              await gitApi.removeRepository(repo.id);
+              setOpenRepoIds((prev) => prev.filter((id) => id !== repo.id));
+              const rest = await refreshRepoList(false);
+              if (activeRepoId === repo.id) {
+                setActiveRepoId(rest.length > 0 ? rest[0].id : null);
+              }
+            }}
+            onOpenDir={(p) =>
+              gitApi.openInFileManager(p).catch((e) => addToast("error", extractErrorMessage(e)))
             }
-          }}
-          onOpenDir={(p) =>
-            gitApi.openInFileManager(p).catch((e) => addToast("error", extractErrorMessage(e)))
-          }
-          onOpenTerminal={(p) =>
-            gitApi.openInTerminal(p).catch((e) => addToast("error", extractErrorMessage(e)))
-          }
-        />
+            onOpenTerminal={(p) =>
+              gitApi.openInTerminal(p).catch((e) => addToast("error", extractErrorMessage(e)))
+            }
+          />
+        )}
 
         {/* 右侧主区域 */}
         <main className="main-stage">
           <TopToolbar
+            reposCount={repos.length}
+            showRepoSidebar={showRepoSidebar}
+            onToggleRepoSidebar={() => setShowRepoSidebar((s) => !s)}
             openRepos={openRepos}
             activeRepo={activeRepo}
             status={status}
@@ -972,13 +1013,13 @@ export const App: React.FC = () => {
           {/* 合并/变基/遴选/回滚/二分排错 异常中间态可视化引导横幅 */}
           {activeRepo && status && status.state !== "NORMAL" && (
             <div className="state-banner">
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <AlertTriangle size={16} color="var(--warning)" />
+              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <AlertTriangle size={16} color="var(--warning)" style={{ flexShrink: 0 }} />
                 <span>
                   <strong>[{status.state}]</strong> {status.stateDetail}
                 </span>
               </div>
-              <div style={{ display: "flex", gap: 8 }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 {status.state !== "BISECTING" && (
                   <button
                     className="btn-primary btn-xs"
@@ -1043,24 +1084,25 @@ export const App: React.FC = () => {
             <div
               style={{
                 flex: 1,
+                overflowY: "auto",
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
                 justifyContent: "center",
-                padding: 32,
-                gap: 22,
+                padding: 24,
+                gap: 20,
               }}
             >
               <img
                 src="/logo.svg"
                 alt="GitPulse"
-                style={{ width: 76, height: 76, borderRadius: 18 }}
+                style={{ width: 68, height: 68, borderRadius: 16, flexShrink: 0 }}
               />
               <div style={{ textAlign: "center", maxWidth: 520 }}>
-                <h2 style={{ fontSize: 22, marginBottom: 8 }}>
+                <h2 style={{ fontSize: 20, marginBottom: 8 }}>
                   {tr("欢迎使用 GitPulse 多仓库全图形化管理工作台", "Welcome to GitPulse Multi-Repository Visual Workbench")}
                 </h2>
-                <p style={{ color: "var(--text-secondary)", fontSize: 13.5 }}>
+                <p style={{ color: "var(--text-secondary)", fontSize: 13 }}>
                   {tr("无需记忆繁琐命令行，从日常暂存提交、代码块级筛选、多轨道拓扑提交树到冲突解决、时光机恢复一应俱全。支持直接将电脑上的项目文件夹拖入窗口导入！", "Manage multiple Git repositories visually: stage files, hunks, or lines, explore commit graphs, resolve conflicts, and recover via reflog. Drag & drop project folders to import!")}
                 </p>
               </div>
@@ -1068,14 +1110,16 @@ export const App: React.FC = () => {
               <div
                 style={{
                   display: "grid",
-                  gridTemplateColumns: "repeat(2, 230px)",
-                  gap: 14,
+                  gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+                  gap: 12,
+                  width: "100%",
+                  maxWidth: 480,
                 }}
               >
                 <button
                   className="btn"
                   style={{
-                    padding: "16px 18px",
+                    padding: "14px 16px",
                     flexDirection: "column",
                     alignItems: "flex-start",
                     gap: 8,
@@ -1099,7 +1143,7 @@ export const App: React.FC = () => {
                 <button
                   className="btn"
                   style={{
-                    padding: "16px 18px",
+                    padding: "14px 16px",
                     flexDirection: "column",
                     alignItems: "flex-start",
                     gap: 8,
@@ -1123,7 +1167,7 @@ export const App: React.FC = () => {
                 <button
                   className="btn"
                   style={{
-                    padding: "16px 18px",
+                    padding: "14px 16px",
                     flexDirection: "column",
                     alignItems: "flex-start",
                     gap: 8,
@@ -1147,7 +1191,7 @@ export const App: React.FC = () => {
                 <button
                   className="btn"
                   style={{
-                    padding: "16px 18px",
+                    padding: "14px 16px",
                     flexDirection: "column",
                     alignItems: "flex-start",
                     gap: 8,
@@ -1170,7 +1214,7 @@ export const App: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
+            <div className="workspace-content-row">
               {/* 可折叠的分支/远程/标签树导航栏（含未提交角标与完整右键菜单） */}
               {showBranchPanel && (
                 <BranchExplorer
@@ -1473,6 +1517,11 @@ export const App: React.FC = () => {
                     loadCommitGraph(activeRepo.path, next);
                   }}
                   onSelectCommit={handleSelectCommit}
+                  onCloseCommitDetail={() => {
+                    setSelectedCommit(null);
+                    setSelectedCommitFile(null);
+                    setCommitFileDiff(null);
+                  }}
                   onSelectCommitFile={handleSelectCommitFile}
                   onCreateBranchAt={(hash) => setNewBranchStart(hash)}
                   onCreateTagAt={async (hash) => {

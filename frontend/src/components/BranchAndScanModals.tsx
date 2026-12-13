@@ -1152,10 +1152,11 @@ export const CompareBranchModal: React.FC<{
             </div>
 
             {tab === "files" ? (
-              <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
+              <div style={{ flex: 1, display: "flex", minHeight: 0, minWidth: 0, overflow: "hidden" }}>
                 <div
                   style={{
-                    width: 280,
+                    width: "clamp(185px, 28%, 275px)",
+                    flexShrink: 0,
                     borderRight: "1px solid var(--border-subtle)",
                     overflowY: "auto",
                     padding: 6,

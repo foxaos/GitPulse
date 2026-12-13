@@ -12,6 +12,7 @@ import {
   Trash2,
   RefreshCw,
   AlertTriangle,
+  PanelLeftClose,
 } from "lucide-react";
 import type { RepoInfo } from "../types/git";
 import { useI18n } from "../i18n";
@@ -30,6 +31,7 @@ interface RepoSidebarProps {
   onRemoveRepo: (repo: RepoInfo) => void;
   onOpenDir: (path: string) => void;
   onOpenTerminal: (path: string) => void;
+  onCollapse?: () => void;
 }
 
 export const RepoSidebar: React.FC<RepoSidebarProps> = ({
@@ -46,6 +48,7 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
   onRemoveRepo,
   onOpenDir,
   onOpenTerminal,
+  onCollapse,
 }) => {
   const { tr } = useI18n();
   const [query, setQuery] = useState("");
@@ -84,11 +87,12 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
       {/* 品牌与快捷添加仓库栏 */}
       <div
         style={{
-          padding: "11px 12px 10px 12px",
+          padding: "9px 10px 8px 10px",
           borderBottom: "1px solid var(--border-subtle)",
           display: "flex",
           flexDirection: "column",
-          gap: 9,
+          gap: 8,
+          minWidth: 0,
         }}
       >
         <div
@@ -96,76 +100,99 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
+            gap: 4,
+            minWidth: 0,
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
             <img
               src="/logo.svg"
               alt="GitPulse"
-              style={{ width: 24, height: 24, borderRadius: 6, display: "block" }}
+              style={{ width: 22, height: 22, borderRadius: 6, display: "block", flexShrink: 0 }}
             />
-            <span style={{ fontWeight: 700, fontSize: 14 }}>GitPulse</span>
-            <span className="badge badge-neutral">
-              {repos.length} {tr("仓库", "Repos")}
+            <span style={{ fontWeight: 700, fontSize: 13.5 }}>GitPulse</span>
+            <span className="badge badge-neutral" style={{ flexShrink: 0 }}>
+              {repos.length}
             </span>
           </div>
 
-          <button
-            className="btn-ghost btn-xs"
-            onClick={onFetchAll}
-            disabled={busy || repos.length === 0}
-            title={tr(
-              "一键抓取所有仓库的远程更新 (Fetch All)",
-              "Fetch updates for all repositories"
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+            <button
+              className="btn-ghost btn-xs"
+              onClick={onFetchAll}
+              disabled={busy || repos.length === 0}
+              title={tr(
+                "一键抓取所有仓库的远程更新 (Fetch All)",
+                "Fetch updates for all repositories"
+              )}
+              style={{ padding: "2px 5px" }}
+            >
+              <RefreshCw size={12} />
+              <span className="hide-on-narrow">{tr("全部抓取", "Fetch All")}</span>
+            </button>
+            {onCollapse && (
+              <button
+                className="btn-ghost btn-xs"
+                onClick={onCollapse}
+                title={tr(
+                  "收起多仓库侧边栏以释放更多横向空间 (Ctrl/Cmd + B)",
+                  "Collapse repository sidebar (Ctrl/Cmd + B)"
+                )}
+                style={{ padding: "2px 5px" }}
+              >
+                <PanelLeftClose size={13} />
+              </button>
             )}
-          >
-            <RefreshCw size={13} /> {tr("全部抓取", "Fetch All")}
-          </button>
+          </div>
         </div>
 
         {/* 四大添加仓库入口 */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
           <button
             className="btn btn-xs"
+            style={{ justifyContent: "center", padding: "3px 5px", minWidth: 0 }}
             onClick={onAddLocal}
             title={tr("添加已有本地 Git 仓库", "Add existing local Git repository")}
           >
-            <FolderPlus size={13} color="var(--accent)" />{" "}
-            {tr("添加本地", "Add Local")}
+            <FolderPlus size={12} color="var(--accent)" style={{ flexShrink: 0 }} />
+            <span className="truncate">{tr("添加本地", "Add Local")}</span>
           </button>
           <button
             className="btn btn-xs"
+            style={{ justifyContent: "center", padding: "3px 5px", minWidth: 0 }}
             onClick={onScanWorkspace}
             title={tr(
               "扫描工作空间文件夹，批量导入内部所有 Git 仓库",
               "Scan workspace folder and import all Git repositories"
             )}
           >
-            <FolderSearch size={13} color="var(--purple)" />{" "}
-            {tr("批量扫描", "Scan Dir")}
+            <FolderSearch size={12} color="var(--purple)" style={{ flexShrink: 0 }} />
+            <span className="truncate">{tr("批量扫描", "Scan Dir")}</span>
           </button>
           <button
             className="btn btn-xs"
+            style={{ justifyContent: "center", padding: "3px 5px", minWidth: 0 }}
             onClick={onOpenClone}
             title={tr("从远程地址克隆仓库 (git clone)", "Clone remote repository")}
           >
-            <DownloadCloud size={13} color="var(--success)" />{" "}
-            {tr("克隆远程", "Clone")}
+            <DownloadCloud size={12} color="var(--success)" style={{ flexShrink: 0 }} />
+            <span className="truncate">{tr("克隆远程", "Clone")}</span>
           </button>
           <button
             className="btn btn-xs"
+            style={{ justifyContent: "center", padding: "3px 5px", minWidth: 0 }}
             onClick={onOpenInit}
             title={tr("新建并初始化空白仓库 (git init)", "Initialize new Git repository")}
           >
-            <PlusSquare size={13} color="var(--warning)" />{" "}
-            {tr("新建仓库", "Init Repo")}
+            <PlusSquare size={12} color="var(--warning)" style={{ flexShrink: 0 }} />
+            <span className="truncate">{tr("新建仓库", "Init Repo")}</span>
           </button>
         </div>
 
         {/* 搜索与分组筛选 */}
         <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
           <Search
-            size={13}
+            size={12}
             style={{
               position: "absolute",
               left: 8,
@@ -177,8 +204,8 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={tr("搜索仓库名 / 分支 / 路径...", "Search repo / branch / path...")}
-            style={{ width: "100%", paddingLeft: 27, paddingTop: 5, paddingBottom: 5 }}
+            placeholder={tr("搜索仓库 / 分支 / 路径...", "Search repo / branch...")}
+            style={{ width: "100%", paddingLeft: 25, paddingTop: 4, paddingBottom: 4, fontSize: 12 }}
           />
         </div>
 
@@ -187,6 +214,7 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
             <button
               className="btn-xs"
               style={{
+                flexShrink: 0,
                 background: selectedGroup === "ALL" ? "var(--bg-active)" : "var(--bg-elevated)",
                 color: selectedGroup === "ALL" ? "var(--accent)" : "var(--text-secondary)",
               }}
@@ -197,6 +225,7 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
             <button
               className="btn-xs"
               style={{
+                flexShrink: 0,
                 background:
                   selectedGroup === "STARRED" ? "var(--bg-active)" : "var(--bg-elevated)",
                 color: selectedGroup === "STARRED" ? "var(--warning)" : "var(--text-secondary)",
@@ -210,6 +239,7 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
                 key={g}
                 className="btn-xs"
                 style={{
+                  flexShrink: 0,
                   background: selectedGroup === g ? "var(--bg-active)" : "var(--bg-elevated)",
                   color: selectedGroup === g ? "var(--accent)" : "var(--text-secondary)",
                 }}
@@ -223,11 +253,11 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
       </div>
 
       {/* 仓库卡片列表 */}
-      <div style={{ flex: 1, overflowY: "auto", padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+      <div style={{ flex: 1, overflowY: "auto", padding: 7, display: "flex", flexDirection: "column", gap: 6 }}>
         {filtered.length === 0 ? (
           <div
             style={{
-              padding: "28px 14px",
+              padding: "24px 12px",
               textAlign: "center",
               color: "var(--text-muted)",
               display: "flex",
@@ -251,7 +281,7 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
                 key={repo.id}
                 onClick={() => onSelectRepo(repo)}
                 style={{
-                  padding: "9px 10px",
+                  padding: "8px 9px",
                   borderRadius: 8,
                   background: active ? "var(--bg-active)" : "var(--bg-elevated)",
                   border: active
@@ -260,7 +290,8 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
                   cursor: "pointer",
                   display: "flex",
                   flexDirection: "column",
-                  gap: 5,
+                  gap: 4,
+                  minWidth: 0,
                   transition: "all 0.12s",
                 }}
               >
@@ -269,13 +300,14 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
-                    gap: 6,
+                    gap: 4,
+                    minWidth: 0,
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
                     <button
                       className="btn-ghost"
-                      style={{ padding: 2 }}
+                      style={{ padding: 2, flexShrink: 0 }}
                       onClick={(e) => {
                         e.stopPropagation();
                         onToggleStar(repo);
@@ -287,23 +319,23 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
                       }
                     >
                       <Star
-                        size={13}
+                        size={12}
                         fill={repo.starred ? "#f59e0b" : "none"}
                         color={repo.starred ? "#f59e0b" : "var(--text-muted)"}
                       />
                     </button>
-                    <span className="truncate" style={{ fontWeight: 600, fontSize: 13 }}>
+                    <span className="truncate" style={{ fontWeight: 600, fontSize: 12.5 }}>
                       {repo.name}
                     </span>
                   </div>
 
                   <div
-                    style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
+                    style={{ display: "inline-flex", alignItems: "center", gap: 1, flexShrink: 0 }}
                     onClick={(e) => e.stopPropagation()}
                   >
                     <button
                       className="btn-ghost"
-                      style={{ padding: 3 }}
+                      style={{ padding: 2 }}
                       onClick={() => onOpenDir(repo.path)}
                       title={tr("在系统文件管理器中打开", "Show in File Explorer")}
                     >
@@ -311,7 +343,7 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
                     </button>
                     <button
                       className="btn-ghost"
-                      style={{ padding: 3 }}
+                      style={{ padding: 2 }}
                       onClick={() => onOpenTerminal(repo.path)}
                       title={tr("在此仓库打开系统终端", "Open Terminal here")}
                     >
@@ -319,7 +351,7 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
                     </button>
                     <button
                       className="btn-ghost"
-                      style={{ padding: 3, color: "var(--danger)" }}
+                      style={{ padding: 2, color: "var(--danger)" }}
                       onClick={() => onRemoveRepo(repo)}
                       title={tr("从列表移除（不删除本地文件）", "Remove from list (keeps local files)")}
                     >
@@ -334,9 +366,9 @@ export const RepoSidebar: React.FC<RepoSidebarProps> = ({
                     {tr("目录已移动或不存在", "Folder moved or missing")}
                   </div>
                 ) : (
-                  <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
-                    <span className="badge badge-accent" style={{ maxWidth: 130 }}>
-                      <GitBranch size={10} />
+                  <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                    <span className="badge badge-accent" style={{ maxWidth: 118 }}>
+                      <GitBranch size={10} style={{ flexShrink: 0 }} />
                       <span className="truncate">
                         {repo.currentBranch || tr("未提交", "Unborn")}
                       </span>

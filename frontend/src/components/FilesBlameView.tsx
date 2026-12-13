@@ -9,6 +9,8 @@ import {
   UserCheck,
   Code2,
   Copy,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import type { BlameLine, RepoTreeEntry } from "../types/git";
 import { gitApi, extractErrorMessage } from "../services/api";
@@ -42,6 +44,7 @@ export const FilesBlameView: React.FC<FilesBlameViewProps> = ({
   const [content, setContent] = useState("");
   const [blameLines, setBlameLines] = useState<BlameLine[]>([]);
   const [loadingFile, setLoadingFile] = useState(false);
+  const [showTree, setShowTree] = useState(true);
 
   useEffect(() => {
     if (!repoPath) return;
@@ -113,7 +116,7 @@ export const FilesBlameView: React.FC<FilesBlameViewProps> = ({
           <div key={node.key}>
             <div
               className="tree-row"
-              style={{ paddingLeft: 8 + depth * 13 }}
+              style={{ paddingLeft: 8 + depth * 12 }}
               onClick={() =>
                 setCollapsedDirs((prev) => ({
                   ...prev,
@@ -123,7 +126,7 @@ export const FilesBlameView: React.FC<FilesBlameViewProps> = ({
             >
               <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
                 {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-                <Folder size={13} color="var(--accent)" />
+                <Folder size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
                 <span className="truncate">{node.name}</span>
               </div>
               <span className="badge badge-neutral">{node.leafItems.length}</span>
@@ -139,11 +142,11 @@ export const FilesBlameView: React.FC<FilesBlameViewProps> = ({
         <div
           key={node.key}
           className={`tree-row ${active ? "selected" : ""}`}
-          style={{ paddingLeft: 10 + depth * 13 }}
+          style={{ paddingLeft: 10 + depth * 12 }}
           onClick={() => setSelectedFile(item)}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-            <FileCode size={12} color="var(--text-muted)" />
+            <FileCode size={12} color="var(--text-muted)" style={{ flexShrink: 0 }} />
             <span className="truncate" title={item.path}>
               {node.name}
             </span>
@@ -156,52 +159,81 @@ export const FilesBlameView: React.FC<FilesBlameViewProps> = ({
     });
 
   return (
-    <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
-      {/* 左侧完整仓库目录树 */}
-      <div
-        style={{
-          width: 310,
-          flexShrink: 0,
-          borderRight: "1px solid var(--border-subtle)",
-          background: "var(--bg-panel)",
-          display: "flex",
-          flexDirection: "column",
-          minHeight: 0,
-        }}
-      >
-        <div style={{ padding: 8, borderBottom: "1px solid var(--border-subtle)" }}>
-          <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-            <Search
-              size={13}
-              style={{ position: "absolute", left: 8, color: "var(--text-muted)" }}
-            />
-            <input
-              type="text"
-              value={filterText}
-              onChange={(e) => setFilterText(e.target.value)}
-              placeholder={tr(`搜索仓库全部文件 (${files.length})...`, `Search all tracked files (${files.length})...`)}
-              style={{ width: "100%", paddingLeft: 27 }}
-            />
+    <div style={{ flex: 1, display: "flex", minHeight: 0, minWidth: 0, overflow: "hidden" }}>
+      {/* 左侧可折叠完整仓库目录树 */}
+      {showTree && (
+        <div
+          style={{
+            width: "clamp(195px, 24vw, 295px)",
+            flexShrink: 0,
+            borderRight: "1px solid var(--border-subtle)",
+            background: "var(--bg-panel)",
+            display: "flex",
+            flexDirection: "column",
+            minHeight: 0,
+            minWidth: 0,
+          }}
+        >
+          <div
+            style={{
+              padding: "6px 8px",
+              borderBottom: "1px solid var(--border-subtle)",
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
+            <div style={{ position: "relative", display: "flex", alignItems: "center", flex: 1, minWidth: 0 }}>
+              <Search
+                size={13}
+                style={{ position: "absolute", left: 8, color: "var(--text-muted)", pointerEvents: "none" }}
+              />
+              <input
+                type="text"
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                placeholder={tr(`搜索文件 (${files.length})...`, `Search files (${files.length})...`)}
+                style={{ width: "100%", paddingLeft: 26, paddingTop: 4, paddingBottom: 4 }}
+              />
+            </div>
+            <button
+              type="button"
+              className="btn-ghost btn-xs"
+              style={{ padding: "3px 5px", flexShrink: 0 }}
+              onClick={() => setShowTree(false)}
+              title={tr("收起文件树侧栏以加宽源码视图", "Collapse file tree")}
+            >
+              <PanelLeftClose size={13} />
+            </button>
+          </div>
+
+          <div style={{ flex: 1, overflowY: "auto", padding: 6 }}>
+            {loadingTree ? (
+              <div style={{ padding: 20, textAlign: "center", color: "var(--text-muted)" }}>
+                {tr("正在读取 Git 文件树...", "Loading Git file tree...")}
+              </div>
+            ) : files.length === 0 ? (
+              <div style={{ padding: 20, textAlign: "center", color: "var(--text-muted)" }}>
+                {tr("当前仓库尚无已提交的文件树", "No committed files in this repository yet")}
+              </div>
+            ) : (
+              renderTree(treeNodes)
+            )}
           </div>
         </div>
-
-        <div style={{ flex: 1, overflowY: "auto", padding: 6 }}>
-          {loadingTree ? (
-            <div style={{ padding: 20, textAlign: "center", color: "var(--text-muted)" }}>
-              {tr("正在读取 Git 文件树...", "Loading Git file tree...")}
-            </div>
-          ) : files.length === 0 ? (
-            <div style={{ padding: 20, textAlign: "center", color: "var(--text-muted)" }}>
-              {tr("当前仓库尚无已提交的文件树", "No committed files in this repository yet")}
-            </div>
-          ) : (
-            renderTree(treeNodes)
-          )}
-        </div>
-      </div>
+      )}
 
       {/* 右侧：源码阅读 / Git Blame 逐行作者追溯 / 单文件演进历史 */}
-      <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 }}>
+      <div
+        style={{
+          flex: 1,
+          display: "flex",
+          flexDirection: "column",
+          minWidth: 0,
+          minHeight: 0,
+          overflow: "hidden",
+        }}
+      >
         {!selectedFile ? (
           <div
             style={{
@@ -210,12 +242,24 @@ export const FilesBlameView: React.FC<FilesBlameViewProps> = ({
               flexDirection: "column",
               alignItems: "center",
               justifyContent: "center",
-              gap: 8,
+              gap: 10,
+              padding: 20,
+              textAlign: "center",
               color: "var(--text-muted)",
             }}
           >
+            {!showTree && (
+              <button type="button" className="btn btn-xs" onClick={() => setShowTree(true)}>
+                <PanelLeftOpen size={13} /> {tr("展开仓库文件树", "Show File Tree")}
+              </button>
+            )}
             <UserCheck size={34} strokeWidth={1.4} />
-            <div>{tr("点击左侧任意文件即可查看代码逐行作者溯源 (Git Blame) 或完整演进历史", "Select any file on the left to inspect line-by-line Git Blame or file history")}</div>
+            <div>
+              {tr(
+                "点击左侧任意文件即可查看代码逐行作者溯源 (Git Blame) 或完整演进历史",
+                "Select any file on the left to inspect line-by-line Git Blame or file history"
+              )}
+            </div>
           </div>
         ) : (
           <>
@@ -224,21 +268,42 @@ export const FilesBlameView: React.FC<FilesBlameViewProps> = ({
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
-                padding: "7px 12px",
+                padding: "6px 10px",
                 background: "var(--bg-panel)",
                 borderBottom: "1px solid var(--border-subtle)",
-                gap: 8,
+                gap: 6,
                 flexWrap: "wrap",
+                minWidth: 0,
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                <span className="mono truncate" style={{ fontWeight: 600 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 7,
+                  flex: "1 1 150px",
+                  minWidth: 0,
+                }}
+              >
+                {!showTree && (
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() => setShowTree(true)}
+                    title={tr("展开文件树侧栏", "Expand file tree")}
+                  >
+                    <PanelLeftOpen size={12} />
+                  </button>
+                )}
+                <span className="mono truncate" style={{ fontWeight: 600 }} title={selectedFile.path}>
                   {selectedFile.path}
                 </span>
-                <span className="badge badge-neutral">{formatBytes(selectedFile.size)}</span>
+                <span className="badge badge-neutral" style={{ flexShrink: 0 }}>
+                  {formatBytes(selectedFile.size)}
+                </span>
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
                 <button
                   className="btn btn-xs"
                   style={{
@@ -246,7 +311,7 @@ export const FilesBlameView: React.FC<FilesBlameViewProps> = ({
                   }}
                   onClick={() => setMode("blame")}
                 >
-                  <UserCheck size={12} /> {tr("逐行溯源 (Git Blame)", "Annotate (Git Blame)")}
+                  <UserCheck size={12} /> {tr("逐行溯源 (Blame)", "Git Blame")}
                 </button>
                 <button
                   className="btn btn-xs"
@@ -255,14 +320,14 @@ export const FilesBlameView: React.FC<FilesBlameViewProps> = ({
                   }}
                   onClick={() => setMode("content")}
                 >
-                  <Code2 size={12} /> {tr("纯净源码视图", "Source Content")}
+                  <Code2 size={12} /> {tr("纯净源码", "Source")}
                 </button>
                 <button
                   className="btn btn-xs"
                   onClick={() => onShowFileHistoryInGraph(selectedFile.path)}
-                  title="在提交拓扑树中追踪该文件的所有历史提交 (git log --follow)"
+                  title={tr("在提交拓扑树中追踪该文件的所有历史提交 (git log --follow)", "Track file history")}
                 >
-                  <History size={12} /> {tr("该文件提交历史", "File History")}
+                  <History size={12} /> {tr("提交历史", "History")}
                 </button>
                 <button
                   className="btn-ghost btn-xs"
@@ -270,13 +335,14 @@ export const FilesBlameView: React.FC<FilesBlameViewProps> = ({
                     gitApi.copyToClipboard(selectedFile.path);
                     onToast("info", "已复制文件相对路径");
                   }}
+                  title={tr("复制相对路径", "Copy file path")}
                 >
                   <Copy size={12} />
                 </button>
               </div>
             </div>
 
-            <div style={{ flex: 1, overflow: "auto" }} className="mono">
+            <div style={{ flex: 1, overflow: "auto", minWidth: 0, minHeight: 0 }} className="mono">
               {loadingFile ? (
                 <div style={{ padding: 28, textAlign: "center", color: "var(--text-muted)" }}>
                   {tr("正在解析文件数据...", "Loading file data...")}
@@ -308,43 +374,35 @@ export const FilesBlameView: React.FC<FilesBlameViewProps> = ({
                           }}
                         >
                           <td
-                            style={{
-                              width: 245,
-                              padding: "1px 8px",
-                              borderRight: "1px solid var(--border-subtle)",
-                              background: "var(--bg-elevated)",
-                              color: "var(--text-secondary)",
-                              fontSize: 11.5,
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                            }}
+                            className="blame-meta-cell"
                             title={`${b.shortHash} · ${b.author} (${b.date})\n${b.summary}`}
                           >
                             {!prevSame ? (
-                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
                                 <button
                                   className="btn-ghost btn-xs mono"
                                   style={{
-                                    padding: "0 4px",
+                                    padding: "0 3px",
                                     color: "var(--accent)",
+                                    flexShrink: 0,
                                   }}
                                   onClick={() => onJumpToCommit(b.hash)}
-                                  title="点击跳转到该次提交详情"
+                                  title={tr("点击跳转到该次提交详情", "Jump to commit")}
                                 >
                                   {b.shortHash}
                                 </button>
                                 <span
                                   className="truncate"
-                                  style={{ maxWidth: 86, fontWeight: 500 }}
+                                  style={{ flex: 1, minWidth: 0, fontWeight: 500 }}
                                 >
                                   {b.author}
                                 </span>
                                 <span
+                                  className="hide-on-compact"
                                   style={{
                                     color: "var(--text-muted)",
                                     fontSize: 10.5,
-                                    marginLeft: "auto",
+                                    flexShrink: 0,
                                   }}
                                 >
                                   {b.date.slice(0, 10)}

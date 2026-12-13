@@ -990,8 +990,8 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
         </div>
 
         {/* 主体：左侧图2 上下分栏（已暂存文件 / 未暂存文件 + 右键菜单），右侧差异对比 + 必填备注提交 */}
-        <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
-          <div className="st-split-left" style={{ width: 420 }}>
+        <div style={{ flex: 1, display: "flex", minHeight: 0, minWidth: 0, overflow: "hidden" }}>
+          <div className="st-split-left" style={{ width: "clamp(250px, 33vw, 410px)" }}>
             {/* 搜索与平铺/目录树切换条 */}
             <div
               style={{
@@ -1305,7 +1305,7 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
                   "请输入本次暂存提交的备注内容（必填，提交暂存前必须填写备注说明；Ctrl/Cmd + Enter 快捷提交）...",
                   "Enter commit message / remark (Required before committing staged changes; Ctrl/Cmd + Enter to commit)..."
                 )}
-                style={{ width: "100%", resize: "vertical", minHeight: 62 }}
+                style={{ width: "100%", resize: "vertical", minHeight: 50 }}
               />
 
               {remarkError && (
