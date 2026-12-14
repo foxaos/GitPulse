@@ -1551,3 +1551,57 @@ textarea:focus {
     box-shadow: 0 0 0 0 rgba(34, 197, 94, 0);
   }
 }
+
+/* 提交/推送进行中实时进度提示条 */
+.commit-progress-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+
+.commit-progress-banner.is-compact {
+  padding: 6px 9px;
+  gap: 5px;
+}
+
+.commit-progress-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.commit-progress-fill {
+  position: relative;
+  overflow: hidden;
+  transition: width 0.25s ease-out;
+}
+
+.commit-progress-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.35) 50%,
+    transparent 100%
+  );
+  animation: commitProgressShimmer 1.3s infinite linear;
+}
+
+@keyframes commitProgressShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}

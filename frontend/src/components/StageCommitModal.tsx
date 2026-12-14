@@ -15,6 +15,7 @@ import {
   ChevronRight,
   ChevronDown,
   Search,
+  Loader2,
 } from "lucide-react";
 import type {
   CommitOptions,
@@ -90,6 +91,13 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
   const [diffLoading, setDiffLoading] = useState(false);
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
   const [localBusy, setLocalBusy] = useState(false);
+  const [commitProgress, setCommitProgress] = useState<{
+    pushAfter: boolean;
+    phaseText: string;
+    percent: number;
+    elapsedSec: number;
+  } | null>(null);
+  const commitStartAtRef = useRef<number>(0);
 
   // 右键菜单及配套弹窗
   const [ctxTarget, setCtxTarget] = useState<ContextMenuTarget | null>(null);
@@ -207,8 +215,32 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
       setCtxTarget(null);
       setIgnoreModalState({ open: false, path: "", isDir: false });
       setCustomModalPath(null);
+      setCommitProgress(null);
     }
   }, [open]);
+
+  // 提交/推送进行中时，每 250ms 更新已耗时和平滑推进进度条，让用户明确感知后台仍在执行
+  const isCommitInFlight = Boolean(commitProgress);
+  useEffect(() => {
+    if (!isCommitInFlight) return;
+    const timer = window.setInterval(() => {
+      const elapsedSec = (Date.now() - commitStartAtRef.current) / 1000;
+      setCommitProgress((prev) => {
+        if (!prev) return null;
+        // 渐进趋近 82%，等待后端返回后由后续步骤推进到 90%+
+        const nextPercent =
+          prev.percent < 82
+            ? Math.min(82, prev.percent + (prev.pushAfter ? 1.8 : 3.2))
+            : prev.percent;
+        return {
+          ...prev,
+          percent: nextPercent,
+          elapsedSec,
+        };
+      });
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [isCommitInFlight]);
 
   useEffect(() => {
     if (!open) return;
@@ -437,9 +469,31 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
     }
 
     setLocalBusy(true);
+    commitStartAtRef.current = Date.now();
+    setCommitProgress({
+      pushAfter,
+      phaseText: needAutoStageChecked
+        ? tr("正在暂存所选文件...", "Staging selected files...")
+        : pushAfter
+        ? tr("正在提交暂存并推送到远程仓库，请稍候...", "Committing and pushing to remote...")
+        : tr("正在提交暂存到本地仓库，请稍候...", "Committing staged changes..."),
+      percent: needAutoStageChecked ? 15 : 28,
+      elapsedSec: 0,
+    });
     try {
       if (needAutoStageChecked) {
         await gitApi.stageFiles(repoPath, selectedUnstagedPaths);
+        setCommitProgress((prev) =>
+          prev
+            ? {
+                ...prev,
+                phaseText: pushAfter
+                  ? tr("正在提交暂存并推送到远程仓库，请稍候...", "Committing and pushing to remote...")
+                  : tr("正在提交暂存到本地仓库，请稍候...", "Committing staged changes..."),
+                percent: Math.max(prev.percent, 35),
+              }
+            : null
+        );
       }
       const opts: CommitOptions = {
         message: cleanMsg,
@@ -450,6 +504,15 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
         pushAfter,
       };
       await gitApi.commit(repoPath, opts);
+      setCommitProgress((prev) =>
+        prev
+          ? {
+              ...prev,
+              phaseText: tr("提交完成，正在刷新仓库状态...", "Done! Refreshing repository status..."),
+              percent: 90,
+            }
+          : null
+      );
       setRemarkMsg("");
       setRemarkError("");
       setAmend(false);
@@ -489,6 +552,7 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
         await onRefreshRepo();
       }
     } finally {
+      setCommitProgress(null);
       setLocalBusy(false);
     }
   };
@@ -973,7 +1037,7 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
 
   return (
     <>
-      <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-backdrop" onClick={() => { if (!isWorking) onClose(); }}>
         <div className="stage-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header" style={{ background: "var(--bg-elevated)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
@@ -987,7 +1051,7 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
             )}
           </div>
 
-          <button type="button" className="btn-ghost" onClick={onClose}>
+          <button type="button" className="btn-ghost" onClick={onClose} disabled={isWorking}>
             <X size={16} />
           </button>
         </div>
@@ -1405,14 +1469,23 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
                     disabled={isWorking}
                     onClick={() => handleSubmitCommit(false)}
                   >
-                    <GitCommitHorizontal size={14} />
-                    {amend
-                      ? tr("修订提交暂存", "Amend Commit")
-                      : stagedAll.length > 0
-                      ? `${tr("提交暂存", "Commit Staged")} (${stagedAll.length})`
-                      : selectedUnstagedPaths.length > 0
-                      ? `${tr("暂存所选并提交", "Stage & Commit")} (${selectedUnstagedPaths.length})`
-                      : tr("提交暂存", "Commit Staged")}
+                    {commitProgress && !commitProgress.pushAfter ? (
+                      <>
+                        <Loader2 size={14} className="spin" />
+                        {tr("正在提交中...", "Committing...")}
+                      </>
+                    ) : (
+                      <>
+                        <GitCommitHorizontal size={14} />
+                        {amend
+                          ? tr("修订提交暂存", "Amend Commit")
+                          : stagedAll.length > 0
+                          ? `${tr("提交暂存", "Commit Staged")} (${stagedAll.length})`
+                          : selectedUnstagedPaths.length > 0
+                          ? `${tr("暂存所选并提交", "Stage & Commit")} (${selectedUnstagedPaths.length})`
+                          : tr("提交暂存", "Commit Staged")}
+                      </>
+                    )}
                   </button>
 
                   <button
@@ -1426,10 +1499,41 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
                     disabled={isWorking}
                     onClick={() => handleSubmitCommit(true)}
                   >
-                    <Send size={13} /> {tr("提交暂存并推送", "Commit & Push")}
+                    {commitProgress && commitProgress.pushAfter ? (
+                      <>
+                        <Loader2 size={13} className="spin" />
+                        {tr("正在提交并推送...", "Committing & Pushing...")}
+                      </>
+                    ) : (
+                      <>
+                        <Send size={13} /> {tr("提交暂存并推送", "Commit & Push")}
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
+
+              {commitProgress && (
+                <div className="commit-progress-banner" role="status" aria-live="polite">
+                  <div className="commit-progress-header">
+                    <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                      <Loader2 size={14} className="spin" color="var(--accent)" style={{ flexShrink: 0 }} />
+                      <span className="truncate" style={{ fontWeight: 600 }}>
+                        {commitProgress.phaseText}
+                      </span>
+                    </div>
+                    <div className="mono" style={{ fontSize: 11.5, color: "var(--text-secondary)", flexShrink: 0 }}>
+                      {Math.round(commitProgress.percent)}% · {tr("已耗时", "Elapsed")} {commitProgress.elapsedSec.toFixed(1)}s
+                    </div>
+                  </div>
+                  <div className="progress-track" style={{ height: 6 }}>
+                    <div
+                      className="progress-fill commit-progress-fill"
+                      style={{ width: `${Math.min(100, Math.max(8, commitProgress.percent))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

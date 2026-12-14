@@ -13,6 +13,7 @@ import {
   ChevronRight,
   ChevronDown,
   FilePlus2,
+  Loader2,
 } from "lucide-react";
 import type {
   CommitOptions,
@@ -148,6 +149,34 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
   // 提交备注编辑器
   const [commitMsg, setCommitMsg] = useState("");
   const [commitMsgError, setCommitMsgError] = useState("");
+  const [commitProgress, setCommitProgress] = useState<{
+    pushAfter: boolean;
+    phaseText: string;
+    percent: number;
+    elapsedSec: number;
+  } | null>(null);
+  const commitStartAtRef = useRef<number>(0);
+
+  const isCommitInFlight = Boolean(commitProgress);
+  useEffect(() => {
+    if (!isCommitInFlight) return;
+    const timer = window.setInterval(() => {
+      const elapsedSec = (Date.now() - commitStartAtRef.current) / 1000;
+      setCommitProgress((prev) => {
+        if (!prev) return null;
+        const nextPercent =
+          prev.percent < 84
+            ? Math.min(84, prev.percent + (prev.pushAfter ? 1.8 : 3.4))
+            : prev.percent;
+        return {
+          ...prev,
+          percent: nextPercent,
+          elapsedSec,
+        };
+      });
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [isCommitInFlight]);
   const [amend, setAmend] = useState(false);
   const [allowEmpty, setAllowEmpty] = useState(false);
   const [noVerify, setNoVerify] = useState(false);
@@ -299,18 +328,31 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
       commitInputRef.current?.focus();
       return;
     }
-    const ok = await onCommit({
-      message: commitMsg,
-      amend,
-      allowEmpty,
-      noVerify,
-      signoff,
+    commitStartAtRef.current = Date.now();
+    setCommitProgress({
       pushAfter,
+      phaseText: pushAfter
+        ? tr("正在提交暂存并推送到远程仓库...", "Committing and pushing to remote...")
+        : tr("正在提交暂存到本地仓库...", "Committing staged changes..."),
+      percent: 24,
+      elapsedSec: 0,
     });
-    if (ok) {
-      setCommitMsg("");
-      setCommitMsgError("");
-      setAmend(false);
+    try {
+      const ok = await onCommit({
+        message: commitMsg,
+        amend,
+        allowEmpty,
+        noVerify,
+        signoff,
+        pushAfter,
+      });
+      if (ok) {
+        setCommitMsg("");
+        setCommitMsgError("");
+        setAmend(false);
+      }
+    } finally {
+      setCommitProgress(null);
     }
   };
 
@@ -1049,18 +1091,49 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
             </label>
           </div>
 
+          {commitProgress && (
+            <div className="commit-progress-banner is-compact" role="status" aria-live="polite">
+              <div className="commit-progress-header">
+                <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                  <Loader2 size={13} className="spin" color="var(--accent)" style={{ flexShrink: 0 }} />
+                  <span className="truncate" style={{ fontWeight: 600, fontSize: 11.5 }}>
+                    {commitProgress.phaseText}
+                  </span>
+                </div>
+                <span className="mono" style={{ fontSize: 11, color: "var(--text-secondary)", flexShrink: 0 }}>
+                  {Math.round(commitProgress.percent)}% · {commitProgress.elapsedSec.toFixed(1)}s
+                </span>
+              </div>
+              <div className="progress-track" style={{ height: 5 }}>
+                <div
+                  className="progress-fill commit-progress-fill"
+                  style={{ width: `${Math.min(100, Math.max(8, commitProgress.percent))}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
             <button
               type="button"
               className="btn-primary"
               style={{ flex: "1 1 110px", justifyContent: "center", padding: "6px 8px" }}
-              disabled={!canCommit}
+              disabled={!canCommit || isCommitInFlight}
               onClick={() => handleDoCommit(false)}
             >
-              <GitCommitHorizontal size={14} />
-              {amend
-                ? tr("修订提交", "Amend")
-                : `${tr("提交暂存", "Commit")} (${stagedList.length})`}
+              {commitProgress && !commitProgress.pushAfter ? (
+                <>
+                  <Loader2 size={14} className="spin" />
+                  {tr("正在提交中...", "Committing...")}
+                </>
+              ) : (
+                <>
+                  <GitCommitHorizontal size={14} />
+                  {amend
+                    ? tr("修订提交", "Amend")
+                    : `${tr("提交暂存", "Commit")} (${stagedList.length})`}
+                </>
+              )}
             </button>
             <button
               type="button"
@@ -1072,10 +1145,19 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                 borderColor: "var(--accent)",
                 color: "var(--accent)",
               }}
-              disabled={!canCommit}
+              disabled={!canCommit || isCommitInFlight}
               onClick={() => handleDoCommit(true)}
             >
-              <Send size={13} /> {tr("提交并推送", "Commit & Push")}
+              {commitProgress && commitProgress.pushAfter ? (
+                <>
+                  <Loader2 size={13} className="spin" />
+                  {tr("正在提交并推送...", "Pushing...")}
+                </>
+              ) : (
+                <>
+                  <Send size={13} /> {tr("提交并推送", "Commit & Push")}
+                </>
+              )}
             </button>
           </div>
         </div>
