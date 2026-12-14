@@ -64,6 +64,8 @@ interface TopToolbarProps {
   onToggleRemoteSyncPush?: (remoteName: string, enabled: boolean) => void;
   onOpenRemoteConfig: () => void;
   onOpenStashModal: () => void;
+  autoRefresh?: boolean;
+  onToggleAutoRefresh?: () => void;
   onRefresh: () => void;
   onOpenCommandPalette: () => void;
   onToggleTheme: () => void;
@@ -105,6 +107,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onToggleRemoteSyncPush,
   onOpenRemoteConfig,
   onOpenStashModal,
+  autoRefresh = true,
+  onToggleAutoRefresh,
   onRefresh,
   onOpenCommandPalette,
   onToggleTheme,
@@ -280,12 +284,34 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             <span>{lang === "zh" ? "中文 / EN" : "EN / 中文"}</span>
           </button>
 
+          {onToggleAutoRefresh && (
+            <button
+              className={`btn auto-refresh-toggle ${autoRefresh ? "is-on" : ""}`}
+              onClick={onToggleAutoRefresh}
+              title={
+                autoRefresh
+                  ? tr(
+                      "每 5 秒自动刷新已开启（点击暂停）",
+                      "Auto-refresh every 5s is ON (click to pause)"
+                    )
+                  : tr(
+                      "每 5 秒自动刷新已暂停（点击开启）",
+                      "Auto-refresh every 5s is PAUSED (click to enable)"
+                    )
+              }
+              style={{ padding: "0 8px", fontSize: 11.5 }}
+            >
+              <span className={`auto-refresh-dot ${autoRefresh ? "is-on" : ""}`} />
+              <span>{tr("自动 5s", "Auto 5s")}</span>
+            </button>
+          )}
+
           {activeRepo && (
             <button
               className="btn-ghost"
               onClick={onRefresh}
               disabled={busy}
-              title={tr("刷新当前仓库视图", "Refresh repository status")}
+              title={tr("立即刷新当前仓库视图", "Refresh repository status now")}
             >
               <RefreshCw size={14} className={busy ? "spin" : ""} />
             </button>

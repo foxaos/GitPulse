@@ -725,7 +725,7 @@ textarea:focus {
   min-width: 248px;
   max-width: calc(100vw - 16px);
   box-shadow: var(--shadow-lg);
-  z-index: 1600;
+  z-index: 1750;
 }
 
 .context-menu-item {
@@ -810,7 +810,7 @@ textarea:focus {
   max-height: 320px;
   overflow-y: auto;
   box-shadow: var(--shadow-lg);
-  z-index: 1650;
+  z-index: 1780;
 }
 
 .context-submenu.flip-left {
@@ -1510,5 +1510,44 @@ textarea:focus {
   .stage-modal-card {
     height: 94vh;
     max-height: 96vh;
+  }
+}
+
+/* 每 5 秒自动刷新指示按钮 */
+.auto-refresh-toggle {
+  gap: 5px;
+  color: var(--text-muted);
+}
+
+.auto-refresh-toggle.is-on {
+  color: var(--text-primary);
+  border-color: rgba(34, 197, 94, 0.35);
+}
+
+.auto-refresh-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.auto-refresh-dot.is-on {
+  background: var(--success, #22c55e);
+  opacity: 1;
+  box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55);
+  animation: autoRefreshPulse 2.2s infinite;
+}
+
+@keyframes autoRefreshPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgba(34, 197, 94, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0);
   }
 }

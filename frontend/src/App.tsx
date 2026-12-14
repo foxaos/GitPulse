@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FolderPlus,
   FolderSearch,
@@ -93,6 +93,12 @@ export const App: React.FC = () => {
     const saved = localStorage.getItem("gitpulse.pushTags");
     return saved === null ? true : saved === "1";
   });
+  // 每 5 秒自动静默刷新仓库状态（默认开启，持久化到 localStorage）
+  const [autoRefresh, setAutoRefresh] = useState<boolean>(() => {
+    const saved = localStorage.getItem("gitpulse.autoRefresh");
+    return saved === null ? true : saved === "1";
+  });
+  const autoRefreshInFlightRef = useRef(false);
   const [busy, setBusy] = useState(false);
 
   // 批量扫描仓库实时进度状态
@@ -164,6 +170,10 @@ export const App: React.FC = () => {
     localStorage.setItem("gitpulse.pushTags", pushTags ? "1" : "0");
   }, [pushTags]);
 
+  useEffect(() => {
+    localStorage.setItem("gitpulse.autoRefresh", autoRefresh ? "1" : "0");
+  }, [autoRefresh]);
+
   const addToast = useCallback((type: "success" | "error" | "info", text: string) => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
     setToasts((prev) => [...prev.slice(-3), { id, type, text }]);
@@ -196,17 +206,25 @@ export const App: React.FC = () => {
   }, [status]);
 
   const refreshRepoList = useCallback(
-    async (autoSelectFirst = false) => {
+    async (autoSelectFirst = false, silent = false) => {
       try {
-        const list = await gitApi.listRepositories();
-        setRepos(list || []);
-        if (autoSelectFirst && list && list.length > 0) {
+        const list = (await gitApi.listRepositories()) || [];
+        if (silent) {
+          setRepos((prev) =>
+            JSON.stringify(prev) === JSON.stringify(list) ? prev : list
+          );
+        } else {
+          setRepos(list);
+        }
+        if (autoSelectFirst && list.length > 0) {
           setActiveRepoId((cur) => cur || list[0].id);
           setOpenRepoIds((cur) => (cur.length > 0 ? cur : [list[0].id]));
         }
-        return list || [];
+        return list;
       } catch (err) {
-        addToast("error", extractErrorMessage(err));
+        if (!silent) {
+          addToast("error", extractErrorMessage(err));
+        }
         return [];
       }
     },
@@ -214,28 +232,39 @@ export const App: React.FC = () => {
   );
 
   const loadCommitGraph = useCallback(
-    async (repoPath: string, filter: LogQueryOptions) => {
-      setGraphLoading(true);
+    async (repoPath: string, filter: LogQueryOptions, silent = false) => {
+      if (!silent) setGraphLoading(true);
       try {
-        const nodes = await gitApi.getCommitGraph(repoPath, filter);
-        setCommits(nodes || []);
+        const nodes = (await gitApi.getCommitGraph(repoPath, filter)) || [];
+        if (silent) {
+          setCommits((prev) =>
+            JSON.stringify(prev) === JSON.stringify(nodes) ? prev : nodes
+          );
+        } else {
+          setCommits(nodes);
+        }
       } catch (err) {
-        addToast("error", extractErrorMessage(err));
+        if (!silent) {
+          addToast("error", extractErrorMessage(err));
+        }
       } finally {
-        setGraphLoading(false);
+        if (!silent) setGraphLoading(false);
       }
     },
     [addToast]
   );
 
-  const refreshActiveRepo = useCallback(async () => {
+  const refreshActiveRepo = useCallback(async (silent = false) => {
+    const isSilent = silent === true;
     if (!activeRepo || !activeRepo.exists) {
-      setStatus(null);
-      setBranches([]);
-      setRemotes([]);
-      setTags([]);
-      setStashes([]);
-      setCommits([]);
+      if (!isSilent) {
+        setStatus(null);
+        setBranches([]);
+        setRemotes([]);
+        setTags([]);
+        setStashes([]);
+        setCommits([]);
+      }
       return;
     }
     const p = activeRepo.path;
@@ -247,15 +276,39 @@ export const App: React.FC = () => {
         gitApi.listTags(p),
         gitApi.listStashes(p),
       ]);
-      setStatus(st);
-      setBranches(br || []);
-      setRemotes(rm || []);
-      setTags(tg || []);
-      setStashes(sh || []);
-      await loadCommitGraph(p, logFilter);
-      await refreshRepoList(false);
+      const nextBr = br || [];
+      const nextRm = rm || [];
+      const nextTg = tg || [];
+      const nextSh = sh || [];
+      if (isSilent) {
+        setStatus((prev) =>
+          JSON.stringify(prev) === JSON.stringify(st) ? prev : st
+        );
+        setBranches((prev) =>
+          JSON.stringify(prev) === JSON.stringify(nextBr) ? prev : nextBr
+        );
+        setRemotes((prev) =>
+          JSON.stringify(prev) === JSON.stringify(nextRm) ? prev : nextRm
+        );
+        setTags((prev) =>
+          JSON.stringify(prev) === JSON.stringify(nextTg) ? prev : nextTg
+        );
+        setStashes((prev) =>
+          JSON.stringify(prev) === JSON.stringify(nextSh) ? prev : nextSh
+        );
+      } else {
+        setStatus(st);
+        setBranches(nextBr);
+        setRemotes(nextRm);
+        setTags(nextTg);
+        setStashes(nextSh);
+      }
+      await loadCommitGraph(p, logFilter, isSilent);
+      await refreshRepoList(false, isSilent);
     } catch (err) {
-      addToast("error", extractErrorMessage(err));
+      if (!isSilent) {
+        addToast("error", extractErrorMessage(err));
+      }
     }
   }, [activeRepo, logFilter, loadCommitGraph, refreshRepoList, addToast]);
 
@@ -325,6 +378,60 @@ export const App: React.FC = () => {
       .catch(() => setFileDiff(null))
       .finally(() => setDiffLoading(false));
   }, [activeRepo, selectedFile, ignoreWhitespace, status]);
+
+  // 每隔 5 秒自动静默刷新当前仓库与侧边栏变更计数，切回窗口时也即时同步一次
+  const latestAutoRefreshRef = useRef<() => Promise<void>>(async () => {});
+  latestAutoRefreshRef.current = async () => {
+    if (autoRefreshInFlightRef.current || busy) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    autoRefreshInFlightRef.current = true;
+    try {
+      if (activeRepo && activeRepo.exists) {
+        await refreshActiveRepo(true);
+        // 若当前选中了工作区文件，顺带静默检查其 Diff 内容是否被外部编辑器改动（不闪烁加载态）
+        if (selectedFile) {
+          try {
+            const latestDiff = await gitApi.getFileDiff(
+              activeRepo.path,
+              selectedFile.path,
+              selectedFile.stageArea,
+              ignoreWhitespace
+            );
+            setFileDiff((prev) =>
+              JSON.stringify(prev) === JSON.stringify(latestDiff)
+                ? prev
+                : latestDiff
+            );
+          } catch {
+            // 静默忽略瞬时读取错误
+          }
+        }
+      } else {
+        await refreshRepoList(false, true);
+      }
+    } finally {
+      autoRefreshInFlightRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const timer = window.setInterval(() => {
+      void latestAutoRefreshRef.current();
+    }, 5000);
+    const onFocusOrVisible = () => {
+      if (!document.hidden) {
+        void latestAutoRefreshRef.current();
+      }
+    };
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+    };
+  }, [autoRefresh]);
 
   // 绑定 Wails v3 实时后台事件与原生菜单事件
   useEffect(() => {
@@ -1033,7 +1140,9 @@ export const App: React.FC = () => {
             onOpenStashModal={() => {
               setActiveTab("stash-tags");
             }}
-            onRefresh={refreshActiveRepo}
+            autoRefresh={autoRefresh}
+            onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
+            onRefresh={() => refreshActiveRepo(false)}
             onOpenCommandPalette={() => setShowPalette(true)}
             onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
           />

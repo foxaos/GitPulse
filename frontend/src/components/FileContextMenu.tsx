@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Folder,
   Pencil,
@@ -197,11 +198,13 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
   const canBlame = !isDir && hasTracked && Boolean(onShowBlame);
   const flipSubmenuLeft = pos.x + 280 + 220 > window.innerWidth;
 
-  return (
+  return createPortal(
     <div
       ref={menuRef}
       className="context-menu"
-      style={{ left: pos.x, top: pos.y, minWidth: 268 }}
+      style={{ left: pos.x, top: pos.y, minWidth: 268, zIndex: 1750 }}
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* 1. 打开 */}
@@ -541,7 +544,8 @@ export const FileContextMenu: React.FC<FileContextMenuProps> = ({
         <span>{tr("按行审阅选定项目...", "Annotate Selected (Blame)...")}</span>
         <span className="context-menu-shortcut">Shift+Alt+B</span>
       </button>
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -597,6 +601,18 @@ export const IgnorePatternModal: React.FC<{
     }
   }, [open, targetPath, isDir]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !saving) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, saving, onClose]);
+
   if (!open) return null;
 
   const effectivePattern =
@@ -639,8 +655,16 @@ export const IgnorePatternModal: React.FC<{
     }
   };
 
-  return (
-    <div className="modal-backdrop" onClick={onClose} style={{ zIndex: 1700 }}>
+  return createPortal(
+    <div
+      className="modal-backdrop"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
+      onMouseDown={(e) => e.stopPropagation()}
+      style={{ zIndex: 1850 }}
+    >
       <div className="ignore-dialog-card" onClick={(e) => e.stopPropagation()}>
         {/* 顶部居中标题条 */}
         <div className="ignore-dialog-titlebar">{tr("忽略", "Ignore")}</div>
@@ -819,7 +843,8 @@ export const IgnorePatternModal: React.FC<{
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -845,6 +870,18 @@ export const CustomPathActionModal: React.FC<{
     }
   }, [open, targetPath]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !running) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, running, onClose]);
+
   if (!open) return null;
 
   const handleRun = async (e: React.FormEvent) => {
@@ -862,8 +899,16 @@ export const CustomPathActionModal: React.FC<{
     }
   };
 
-  return (
-    <div className="modal-backdrop" onClick={onClose} style={{ zIndex: 1700 }}>
+  return createPortal(
+    <div
+      className="modal-backdrop"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
+      onMouseDown={(e) => e.stopPropagation()}
+      style={{ zIndex: 1850 }}
+    >
       <div
         className="modal-card"
         style={{ width: 540 }}
@@ -938,6 +983,7 @@ export const CustomPathActionModal: React.FC<{
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

@@ -205,6 +205,8 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
       setStagedRenderLimit(400);
       setUnstagedRenderLimit(400);
       setCtxTarget(null);
+      setIgnoreModalState({ open: false, path: "", isDir: false });
+      setCustomModalPath(null);
     }
   }, [open]);
 
@@ -970,8 +972,9 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
   ) : null;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="stage-modal-card" onClick={(e) => e.stopPropagation()}>
+    <>
+      <div className="modal-backdrop" onClick={onClose}>
+        <div className="stage-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header" style={{ background: "var(--bg-elevated)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
             <FilePlus2 size={17} color="var(--success)" />
@@ -1431,6 +1434,7 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
           </div>
         </div>
       </div>
+      </div>
 
       {/* 图2 完整文件与目录右键菜单 */}
       <FileContextMenu
@@ -1489,6 +1493,6 @@ export const StageCommitModal: React.FC<StageCommitModalProps> = ({
         onClose={() => setCustomModalPath(null)}
         onRefreshRepo={onRefreshRepo}
       />
-    </div>
+    </>
   );
 };
