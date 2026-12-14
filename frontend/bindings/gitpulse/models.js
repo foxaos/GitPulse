@@ -1708,76 +1708,6 @@ export class LogQueryOptions {
 }
 
 /**
- * MultiPushResult 表示一次性同时推送到多个已绑定远程源的汇总结果
- */
-export class MultiPushResult {
-    /**
-     * Creates a new MultiPushResult instance.
-     * @param {Partial<MultiPushResult>} [$$source = {}] - The source object to create the MultiPushResult.
-     */
-    constructor($$source = {}) {
-        if (!("localBranch" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["localBranch"] = "";
-        }
-        if (!("total" in $$source)) {
-            /**
-             * @member
-             * @type {number}
-             */
-            this["total"] = 0;
-        }
-        if (!("succeeded" in $$source)) {
-            /**
-             * @member
-             * @type {number}
-             */
-            this["succeeded"] = 0;
-        }
-        if (!("failed" in $$source)) {
-            /**
-             * @member
-             * @type {number}
-             */
-            this["failed"] = 0;
-        }
-        if (!("summary" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["summary"] = "";
-        }
-        if (!("results" in $$source)) {
-            /**
-             * @member
-             * @type {RemotePushDetail[]}
-             */
-            this["results"] = [];
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new MultiPushResult instance from a string or object.
-     * @param {any} [$$source = {}]
-     * @returns {MultiPushResult}
-     */
-    static createFrom($$source = {}) {
-        const $$createField5_0 = $$createType16;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("results" in $$parsedSource) {
-            $$parsedSource["results"] = $$createField5_0($$parsedSource["results"]);
-        }
-        return new MultiPushResult(/** @type {Partial<MultiPushResult>} */($$parsedSource));
-    }
-}
-
-/**
  * PullOptions 拉取参数选项
  */
 export class PullOptions {
@@ -1897,7 +1827,7 @@ export class PullRequestInfo {
 }
 
 /**
- * PushOptions 推送参数选项（支持单远程源推送与多绑定远程源同时推送）
+ * PushOptions 推送参数选项
  */
 export class PushOptions {
     /**
@@ -1911,13 +1841,6 @@ export class PushOptions {
              * @type {string}
              */
             this["remote"] = "";
-        }
-        if (/** @type {any} */(false)) {
-            /**
-             * @member
-             * @type {string[] | undefined}
-             */
-            this["remotes"] = undefined;
         }
         if (!("branch" in $$source)) {
             /**
@@ -1945,14 +1868,21 @@ export class PushOptions {
              * @member
              * @type {boolean}
              */
-            this["pushTags"] = false;
+            this["pushTags"] = true;
+        }
+        if (!("skipTags" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["skipTags"] = false;
         }
         if (/** @type {any} */(false)) {
             /**
              * @member
-             * @type {boolean | undefined}
+             * @type {string[] | undefined}
              */
-            this["skipTags"] = undefined;
+            this["remotes"] = undefined;
         }
         if (/** @type {any} */(false)) {
             /**
@@ -1971,11 +1901,7 @@ export class PushOptions {
      * @returns {PushOptions}
      */
     static createFrom($$source = {}) {
-        const $$createField1_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("remotes" in $$parsedSource) {
-            $$parsedSource["remotes"] = $$createField1_0($$parsedSource["remotes"]);
-        }
         return new PushOptions(/** @type {Partial<PushOptions>} */($$parsedSource));
     }
 }
@@ -2056,66 +1982,7 @@ export class ReflogEntry {
 }
 
 /**
- * RemoteBindInput 表示添加或批量绑定多平台远程源的输入项
- */
-export class RemoteBindInput {
-    /**
-     * Creates a new RemoteBindInput instance.
-     * @param {Partial<RemoteBindInput>} [$$source = {}] - The source object to create the RemoteBindInput.
-     */
-    constructor($$source = {}) {
-        if (!("name" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["name"] = "";
-        }
-        if (!("url" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["url"] = "";
-        }
-        if (!("username" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["username"] = "";
-        }
-        if (!("password" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["password"] = "";
-        }
-        if (!("syncPush" in $$source)) {
-            /**
-             * @member
-             * @type {boolean}
-             */
-            this["syncPush"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new RemoteBindInput instance from a string or object.
-     * @param {any} [$$source = {}]
-     * @returns {RemoteBindInput}
-     */
-    static createFrom($$source = {}) {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new RemoteBindInput(/** @type {Partial<RemoteBindInput>} */($$parsedSource));
-    }
-}
-
-/**
- * RemoteInfo 表示远程仓库源配置、平台标识、认证摘要及多源同步推送绑定状态
+ * RemoteInfo 表示远程仓库源配置及认证摘要
  */
 export class RemoteInfo {
     /**
@@ -2144,13 +2011,6 @@ export class RemoteInfo {
              */
             this["pushUrl"] = "";
         }
-        if (/** @type {any} */(false)) {
-            /**
-             * @member
-             * @type {string[] | undefined}
-             */
-            this["pushUrls"] = undefined;
-        }
         if (!("username" in $$source)) {
             /**
              * @member
@@ -2175,7 +2035,6 @@ export class RemoteInfo {
         }
         if (!("platform" in $$source)) {
             /**
-             * GitHub | Gitee | GitLab | Bitbucket | Gitea | Codeup | GitCode | Git
              * @member
              * @type {string}
              */
@@ -2183,11 +2042,17 @@ export class RemoteInfo {
         }
         if (!("syncPush" in $$source)) {
             /**
-             * 是否已绑定参与多远程源同时推送
              * @member
              * @type {boolean}
              */
             this["syncPush"] = false;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string[] | undefined}
+             */
+            this["pushUrls"] = undefined;
         }
 
         Object.assign(this, $$source);
@@ -2199,106 +2064,8 @@ export class RemoteInfo {
      * @returns {RemoteInfo}
      */
     static createFrom($$source = {}) {
-        const $$createField3_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("pushUrls" in $$parsedSource) {
-            $$parsedSource["pushUrls"] = $$createField3_0($$parsedSource["pushUrls"]);
-        }
         return new RemoteInfo(/** @type {Partial<RemoteInfo>} */($$parsedSource));
-    }
-}
-
-/**
- * RemotePushDetail 表示多远程源同时推送或连通性检测中单个目标远程源的执行详情
- */
-export class RemotePushDetail {
-    /**
-     * Creates a new RemotePushDetail instance.
-     * @param {Partial<RemotePushDetail>} [$$source = {}] - The source object to create the RemotePushDetail.
-     */
-    constructor($$source = {}) {
-        if (!("remote" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["remote"] = "";
-        }
-        if (!("platform" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["platform"] = "";
-        }
-        if (!("pushUrl" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["pushUrl"] = "";
-        }
-        if (!("localBranch" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["localBranch"] = "";
-        }
-        if (!("remoteBranch" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["remoteBranch"] = "";
-        }
-        if (!("success" in $$source)) {
-            /**
-             * @member
-             * @type {boolean}
-             */
-            this["success"] = false;
-        }
-        if (!("output" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["output"] = "";
-        }
-        if (/** @type {any} */(false)) {
-            /**
-             * @member
-             * @type {string | undefined}
-             */
-            this["error"] = undefined;
-        }
-        if (/** @type {any} */(false)) {
-            /**
-             * @member
-             * @type {boolean | undefined}
-             */
-            this["nonFastForward"] = undefined;
-        }
-        if (!("durationMs" in $$source)) {
-            /**
-             * @member
-             * @type {number}
-             */
-            this["durationMs"] = 0;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new RemotePushDetail instance from a string or object.
-     * @param {any} [$$source = {}]
-     * @returns {RemotePushDetail}
-     */
-    static createFrom($$source = {}) {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new RemotePushDetail(/** @type {Partial<RemotePushDetail>} */($$parsedSource));
     }
 }
 
@@ -2570,10 +2337,10 @@ export class RepoStatus {
      * @returns {RepoStatus}
      */
     static createFrom($$source = {}) {
-        const $$createField10_0 = $$createType18;
-        const $$createField11_0 = $$createType18;
-        const $$createField12_0 = $$createType18;
-        const $$createField13_0 = $$createType18;
+        const $$createField10_0 = $$createType16;
+        const $$createField11_0 = $$createType16;
+        const $$createField12_0 = $$createType16;
+        const $$createField13_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("staged" in $$parsedSource) {
             $$parsedSource["staged"] = $$createField10_0($$parsedSource["staged"]);
@@ -2938,6 +2705,158 @@ export class WorktreeInfo {
     }
 }
 
+
+/**
+ * RemoteBindInput 表示添加或批量绑定多平台远程源的输入项
+ */
+export class RemoteBindInput {
+    /**
+     * @param {Partial<RemoteBindInput>} [$$source = {}]
+     */
+    constructor($$source = {}) {
+        if (!("name" in $$source)) {
+            /** @type {string} */
+            this["name"] = "";
+        }
+        if (!("url" in $$source)) {
+            /** @type {string} */
+            this["url"] = "";
+        }
+        if (!("username" in $$source)) {
+            /** @type {string} */
+            this["username"] = "";
+        }
+        if (!("password" in $$source)) {
+            /** @type {string} */
+            this["password"] = "";
+        }
+        if (!("syncPush" in $$source)) {
+            /** @type {boolean} */
+            this["syncPush"] = true;
+        }
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * @param {any} [$$source = {}]
+     * @returns {RemoteBindInput}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RemoteBindInput(/** @type {Partial<RemoteBindInput>} */($$parsedSource));
+    }
+}
+
+/**
+ * RemotePushDetail 表示多远程源同时推送或连通性检测中单个目标远程源的执行详情
+ */
+export class RemotePushDetail {
+    /**
+     * @param {Partial<RemotePushDetail>} [$$source = {}]
+     */
+    constructor($$source = {}) {
+        if (!("remote" in $$source)) {
+            /** @type {string} */
+            this["remote"] = "";
+        }
+        if (!("platform" in $$source)) {
+            /** @type {string} */
+            this["platform"] = "";
+        }
+        if (!("pushUrl" in $$source)) {
+            /** @type {string} */
+            this["pushUrl"] = "";
+        }
+        if (!("localBranch" in $$source)) {
+            /** @type {string} */
+            this["localBranch"] = "";
+        }
+        if (!("remoteBranch" in $$source)) {
+            /** @type {string} */
+            this["remoteBranch"] = "";
+        }
+        if (!("success" in $$source)) {
+            /** @type {boolean} */
+            this["success"] = false;
+        }
+        if (!("output" in $$source)) {
+            /** @type {string} */
+            this["output"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /** @type {string | undefined} */
+            this["error"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /** @type {boolean | undefined} */
+            this["nonFastForward"] = undefined;
+        }
+        if (!("durationMs" in $$source)) {
+            /** @type {number} */
+            this["durationMs"] = 0;
+        }
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * @param {any} [$$source = {}]
+     * @returns {RemotePushDetail}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RemotePushDetail(/** @type {Partial<RemotePushDetail>} */($$parsedSource));
+    }
+}
+
+/**
+ * MultiPushResult 表示一次性同时推送到多个已绑定远程源的汇总结果
+ */
+export class MultiPushResult {
+    /**
+     * @param {Partial<MultiPushResult>} [$$source = {}]
+     */
+    constructor($$source = {}) {
+        if (!("localBranch" in $$source)) {
+            /** @type {string} */
+            this["localBranch"] = "";
+        }
+        if (!("total" in $$source)) {
+            /** @type {number} */
+            this["total"] = 0;
+        }
+        if (!("succeeded" in $$source)) {
+            /** @type {number} */
+            this["succeeded"] = 0;
+        }
+        if (!("failed" in $$source)) {
+            /** @type {number} */
+            this["failed"] = 0;
+        }
+        if (!("summary" in $$source)) {
+            /** @type {string} */
+            this["summary"] = "";
+        }
+        if (!("results" in $$source)) {
+            /** @type {RemotePushDetail[]} */
+            this["results"] = [];
+        }
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * @param {any} [$$source = {}]
+     * @returns {MultiPushResult}
+     */
+    static createFrom($$source = {}) {
+        const $$createField5_0 = $$createType18;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("results" in $$parsedSource) {
+            $$parsedSource["results"] = $$createField5_0($$parsedSource["results"]);
+        }
+        return new MultiPushResult(/** @type {Partial<MultiPushResult>} */($$parsedSource));
+    }
+}
+
 // Private type creation functions
 const $$createType0 = BranchCompareCommit.createFrom;
 const $$createType1 = $Create.Array($$createType0);
@@ -2954,7 +2873,7 @@ const $$createType11 = ConflictBlock.createFrom;
 const $$createType12 = $Create.Array($$createType11);
 const $$createType13 = DiffHunk.createFrom;
 const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = RemotePushDetail.createFrom;
+const $$createType15 = FileChange.createFrom;
 const $$createType16 = $Create.Array($$createType15);
-const $$createType17 = FileChange.createFrom;
+const $$createType17 = RemotePushDetail.createFrom;
 const $$createType18 = $Create.Array($$createType17);
