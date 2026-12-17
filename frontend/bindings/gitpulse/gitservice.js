@@ -46,6 +46,22 @@ export function AddRemoteWithAuth(repoPath, name, remoteURL, username, password)
 }
 
 /**
+ * AddRemoteWithOptions 添加远程源、保存账号密码并设置是否绑定到多源同步推送
+ * @param {string} repoPath
+ * @param {string} name
+ * @param {string} remoteURL
+ * @param {string} username
+ * @param {string} password
+ * @param {boolean} syncPush
+ * @returns {$CancellablePromise<$models.RemoteInfo[]>}
+ */
+export function AddRemoteWithOptions(repoPath, name, remoteURL, username, password, syncPush) {
+    return $Call.ByID(389662464, repoPath, name, remoteURL, username, password, syncPush).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType3($result);
+    }));
+}
+
+/**
  * @param {string} repoPath
  * @param {string} remoteURL
  * @param {string} subPath
@@ -105,6 +121,18 @@ export function ApplyHunkPatch(repoPath, rawPatch, action) {
  */
 export function ApplyStash(repoPath, stashRef) {
     return $Call.ByID(83583188, repoPath, stashRef);
+}
+
+/**
+ * BatchAddRemotes 批量为一个仓库添加或更新多个平台远程源（如同时绑定 GitHub + Gitee + GitLab），并配置各自账号凭证与同步绑定状态
+ * @param {string} repoPath
+ * @param {$models.RemoteBindInput[]} items
+ * @returns {$CancellablePromise<$models.RemoteInfo[]>}
+ */
+export function BatchAddRemotes(repoPath, items) {
+    return $Call.ByID(1110592621, repoPath, items).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType3($result);
+    }));
 }
 
 /**
@@ -212,7 +240,7 @@ export function Commit(repoPath, opts) {
  */
 export function CompareBranchWithCurrent(repoPath, targetBranch) {
     return $Call.ByID(470065793, repoPath, targetBranch).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType3($result);
+        return $$createType5($result);
     }));
 }
 
@@ -313,7 +341,7 @@ export function ExportArchiveZip(repoPath, ref) {
 }
 
 /**
- * ExportReleaseNotesFile 将版本升级优化清单导出保存为本地 Markdown 或文本文件
+ * ExportReleaseNotesFile 将版本升级优化清单（Markdown 或纯文本）导出保存为本地文件
  * @param {string} repoPath
  * @param {string} defaultFilename
  * @param {string} content
@@ -324,7 +352,7 @@ export function ExportReleaseNotesFile(repoPath, defaultFilename, content) {
 }
 
 /**
- * Fetch 抓取远程更新（默认 --all --prune --tags）
+ * Fetch 抓取远程更新（当绑定了多个远程平台源时逐源独立注入各自认证令牌抓取，防止单进程 --all 跨平台凭证冲突）
  * @param {string} repoPath
  * @param {string} remote
  * @param {boolean} prune
@@ -353,6 +381,17 @@ export function FetchBranch(repoPath, branchName) {
 }
 
 /**
+ * GetBoundPushRemotes 获取当前仓库已绑定的所有同步推送远程源名称列表
+ * @param {string} repoPath
+ * @returns {$CancellablePromise<string[]>}
+ */
+export function GetBoundPushRemotes(repoPath) {
+    return $Call.ByID(1503339112, repoPath).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType6($result);
+    }));
+}
+
+/**
  * GetBranchCompareFileDiff 获取当前分支与目标对比分支之间单个文件的代码差异 Diff
  * @param {string} repoPath
  * @param {string} targetBranch
@@ -361,7 +400,7 @@ export function FetchBranch(repoPath, branchName) {
  */
 export function GetBranchCompareFileDiff(repoPath, targetBranch, filePath) {
     return $Call.ByID(1459146375, repoPath, targetBranch, filePath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType5($result);
+        return $$createType8($result);
     }));
 }
 
@@ -371,7 +410,7 @@ export function GetBranchCompareFileDiff(repoPath, targetBranch, filePath) {
  */
 export function GetCommandLogs() {
     return $Call.ByID(3282036943).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType7($result);
+        return $$createType10($result);
     }));
 }
 
@@ -383,7 +422,7 @@ export function GetCommandLogs() {
  */
 export function GetCommitDetail(repoPath, commitHash) {
     return $Call.ByID(3201551583, repoPath, commitHash).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType9($result);
+        return $$createType12($result);
     }));
 }
 
@@ -396,7 +435,7 @@ export function GetCommitDetail(repoPath, commitHash) {
  */
 export function GetCommitFileDiff(repoPath, commitHash, filePath) {
     return $Call.ByID(2802220399, repoPath, commitHash, filePath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType5($result);
+        return $$createType8($result);
     }));
 }
 
@@ -408,7 +447,7 @@ export function GetCommitFileDiff(repoPath, commitHash, filePath) {
  */
 export function GetCommitGraph(repoPath, opts) {
     return $Call.ByID(1289528230, repoPath, opts).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType11($result);
+        return $$createType14($result);
     }));
 }
 
@@ -420,7 +459,7 @@ export function GetCommitGraph(repoPath, opts) {
  */
 export function GetFileBlame(repoPath, ref, filePath) {
     return $Call.ByID(1324317736, repoPath, ref, filePath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType13($result);
+        return $$createType16($result);
     }));
 }
 
@@ -444,7 +483,7 @@ export function GetFileContent(repoPath, ref, filePath) {
  */
 export function GetFileDiff(repoPath, filePath, stageArea, ignoreWhitespace) {
     return $Call.ByID(1333579366, repoPath, filePath, stageArea, ignoreWhitespace).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType5($result);
+        return $$createType8($result);
     }));
 }
 
@@ -454,7 +493,7 @@ export function GetFileDiff(repoPath, filePath, stageArea, ignoreWhitespace) {
  */
 export function GetGitConfigs(repoPath) {
     return $Call.ByID(221016068, repoPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType15($result);
+        return $$createType18($result);
     }));
 }
 
@@ -492,7 +531,7 @@ export function GetLastCommitMessage(repoPath) {
  */
 export function GetPullRequestInfo(repoPath, sourceBranch, targetBranch) {
     return $Call.ByID(3794791729, repoPath, sourceBranch, targetBranch).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType17($result);
+        return $$createType20($result);
     }));
 }
 
@@ -503,7 +542,7 @@ export function GetPullRequestInfo(repoPath, sourceBranch, targetBranch) {
  */
 export function GetRepoStatus(repoPath) {
     return $Call.ByID(4004543113, repoPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType19($result);
+        return $$createType22($result);
     }));
 }
 
@@ -523,7 +562,7 @@ export function GetStashDiff(repoPath, stashRef) {
  */
 export function HandleDroppedPaths(paths) {
     return $Call.ByID(3358343409, paths).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType20($result);
+        return $$createType23($result);
     }));
 }
 
@@ -556,7 +595,7 @@ export function LaunchExternalDiff(repoPath, relPath, staged) {
  */
 export function ListBranches(repoPath) {
     return $Call.ByID(196198533, repoPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType22($result);
+        return $$createType25($result);
     }));
 }
 
@@ -567,7 +606,7 @@ export function ListBranches(repoPath) {
  */
 export function ListReflog(repoPath, maxCount) {
     return $Call.ByID(2993551068, repoPath, maxCount).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType24($result);
+        return $$createType27($result);
     }));
 }
 
@@ -577,7 +616,7 @@ export function ListReflog(repoPath, maxCount) {
  */
 export function ListRemotes(repoPath) {
     return $Call.ByID(2290322204, repoPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType26($result);
+        return $$createType3($result);
     }));
 }
 
@@ -588,7 +627,7 @@ export function ListRemotes(repoPath) {
  */
 export function ListRepoFiles(repoPath, ref) {
     return $Call.ByID(2793811972, repoPath, ref).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType28($result);
+        return $$createType29($result);
     }));
 }
 
@@ -598,7 +637,7 @@ export function ListRepoFiles(repoPath, ref) {
  */
 export function ListRepositories() {
     return $Call.ByID(3938114317).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType20($result);
+        return $$createType23($result);
     }));
 }
 
@@ -608,7 +647,7 @@ export function ListRepositories() {
  */
 export function ListStashes(repoPath) {
     return $Call.ByID(2068009190, repoPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType30($result);
+        return $$createType31($result);
     }));
 }
 
@@ -618,7 +657,7 @@ export function ListStashes(repoPath) {
  */
 export function ListSubmodules(repoPath) {
     return $Call.ByID(2392905422, repoPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType32($result);
+        return $$createType33($result);
     }));
 }
 
@@ -628,7 +667,7 @@ export function ListSubmodules(repoPath) {
  */
 export function ListTags(repoPath) {
     return $Call.ByID(933116764, repoPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType34($result);
+        return $$createType35($result);
     }));
 }
 
@@ -638,7 +677,7 @@ export function ListTags(repoPath) {
  */
 export function ListWorktrees(repoPath) {
     return $Call.ByID(1126437789, repoPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType36($result);
+        return $$createType37($result);
     }));
 }
 
@@ -750,7 +789,7 @@ export function PullTrackedBranch(repoPath, localBranch, rebase) {
 }
 
 /**
- * Push 推送当前或指定分支到远程仓库（自动匹配远程源、自动绑定首次上游跟踪并智能识别非快进冲突）
+ * Push 推送当前或指定分支到远程仓库（当仓库绑定了多个同步推送远程源时，自动并发推送到所有已绑定平台仓库）
  * @param {string} repoPath
  * @param {$models.PushOptions} opts
  * @returns {$CancellablePromise<string>}
@@ -760,7 +799,7 @@ export function Push(repoPath, opts) {
 }
 
 /**
- * PushBranchTo 将指定本地分支推送到任意指定远程源的目标分支（对应分支右键菜单「推送到...」）
+ * PushBranchTo 将指定本地分支推送到任意指定远程源的目标分支（对应分支右键菜单「推送到...」，默认一并同步本地标签）
  * @param {string} repoPath
  * @param {string} localBranch
  * @param {string} remote
@@ -781,6 +820,22 @@ export function PushBranchTo(repoPath, localBranch, remote, remoteBranch, setUps
  */
 export function PushTag(repoPath, remote, tagName) {
     return $Call.ByID(653298187, repoPath, remote, tagName);
+}
+
+/**
+ * PushToMultipleRemotes 将本地分支（及可选标签）同时并发推送到多个已绑定或指定的远程源平台
+ * @param {string} repoPath
+ * @param {string[]} remotes
+ * @param {string} localBranch
+ * @param {string} remoteBranch
+ * @param {boolean} forceWithLease
+ * @param {boolean} pushTags
+ * @returns {$CancellablePromise<$models.MultiPushResult | null>}
+ */
+export function PushToMultipleRemotes(repoPath, remotes, localBranch, remoteBranch, forceWithLease, pushTags) {
+    return $Call.ByID(2065923471, repoPath, remotes, localBranch, remoteBranch, forceWithLease, pushTags).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType39($result);
+    }));
 }
 
 /**
@@ -946,7 +1001,19 @@ export function SaveStash(repoPath, message, includeUntracked, keepIndex) {
  */
 export function ScanDirectoryForRepos(workspaceDir, group) {
     return $Call.ByID(3018889731, workspaceDir, group).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType20($result);
+        return $$createType23($result);
+    }));
+}
+
+/**
+ * SetBoundPushRemotes 批量更新当前仓库绑定的同步推送远程源集合，并返回最新远程源列表
+ * @param {string} repoPath
+ * @param {string[]} remoteNames
+ * @returns {$CancellablePromise<$models.RemoteInfo[]>}
+ */
+export function SetBoundPushRemotes(repoPath, remoteNames) {
+    return $Call.ByID(3040374436, repoPath, remoteNames).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType3($result);
     }));
 }
 
@@ -959,6 +1026,19 @@ export function ScanDirectoryForRepos(workspaceDir, group) {
  */
 export function SetGitConfig(repoPath, scope, key, value) {
     return $Call.ByID(4134964835, repoPath, scope, key, value);
+}
+
+/**
+ * SetRemoteSyncPush 开启或关闭指定远程源的「多源同时推送」绑定状态，并返回最新远程源列表
+ * @param {string} repoPath
+ * @param {string} remoteName
+ * @param {boolean} enabled
+ * @returns {$CancellablePromise<$models.RemoteInfo[]>}
+ */
+export function SetRemoteSyncPush(repoPath, remoteName, enabled) {
+    return $Call.ByID(3113459198, repoPath, remoteName, enabled).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType3($result);
+    }));
 }
 
 /**
@@ -1040,6 +1120,17 @@ export function SyncSubmodules(repoPath) {
 }
 
 /**
+ * TestBoundRemotes 并发检测当前仓库所有已绑定远程源的网络连接与身份认证可用性
+ * @param {string} repoPath
+ * @returns {$CancellablePromise<$models.RemotePushDetail[]>}
+ */
+export function TestBoundRemotes(repoPath) {
+    return $Call.ByID(1729978742, repoPath).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType41($result);
+    }));
+}
+
+/**
  * TestRemoteAuth 使用配置的账号密码连接远程仓库执行 ls-remote 认证可用性检测
  * @param {string} repoPath
  * @param {string} remoteName
@@ -1101,137 +1192,45 @@ export function UpdateSubmodules(repoPath, initRecursive) {
     return $Call.ByID(4106331123, repoPath, initRecursive);
 }
 
-
-/**
- * AddRemoteWithOptions 添加远程源、保存账号密码并设置是否绑定到多源同步推送
- * @param {string} repoPath
- * @param {string} name
- * @param {string} remoteURL
- * @param {string} username
- * @param {string} password
- * @param {boolean} syncPush
- * @returns {$CancellablePromise<$models.RemoteInfo[]>}
- */
-export function AddRemoteWithOptions(repoPath, name, remoteURL, username, password, syncPush) {
-    return $Call.ByID(389662464, repoPath, name, remoteURL, username, password, syncPush).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType26($result);
-    }));
-}
-
-/**
- * BatchAddRemotes 批量为一个仓库添加或更新多个平台远程源
- * @param {string} repoPath
- * @param {$models.RemoteBindInput[]} items
- * @returns {$CancellablePromise<$models.RemoteInfo[]>}
- */
-export function BatchAddRemotes(repoPath, items) {
-    return $Call.ByID(1110592621, repoPath, items).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType26($result);
-    }));
-}
-
-/**
- * GetBoundPushRemotes 获取当前仓库已绑定的所有同步推送远程源名称列表
- * @param {string} repoPath
- * @returns {$CancellablePromise<string[]>}
- */
-export function GetBoundPushRemotes(repoPath) {
-    return $Call.ByID(1503339112, repoPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType37($result);
-    }));
-}
-
-/**
- * PushToMultipleRemotes 将本地分支（及可选标签）同时并发推送到多个已绑定或指定的远程源平台
- * @param {string} repoPath
- * @param {string[]} remotes
- * @param {string} localBranch
- * @param {string} remoteBranch
- * @param {boolean} forceWithLease
- * @param {boolean} pushTags
- * @returns {$CancellablePromise<$models.MultiPushResult | null>}
- */
-export function PushToMultipleRemotes(repoPath, remotes, localBranch, remoteBranch, forceWithLease, pushTags) {
-    return $Call.ByID(2065923471, repoPath, remotes, localBranch, remoteBranch, forceWithLease, pushTags).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType39($result);
-    }));
-}
-
-/**
- * SetBoundPushRemotes 批量更新当前仓库绑定的同步推送远程源集合
- * @param {string} repoPath
- * @param {string[]} remoteNames
- * @returns {$CancellablePromise<$models.RemoteInfo[]>}
- */
-export function SetBoundPushRemotes(repoPath, remoteNames) {
-    return $Call.ByID(3040374436, repoPath, remoteNames).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType26($result);
-    }));
-}
-
-/**
- * SetRemoteSyncPush 开启或关闭指定远程源的「多源同时推送」绑定状态
- * @param {string} repoPath
- * @param {string} remoteName
- * @param {boolean} enabled
- * @returns {$CancellablePromise<$models.RemoteInfo[]>}
- */
-export function SetRemoteSyncPush(repoPath, remoteName, enabled) {
-    return $Call.ByID(3113459198, repoPath, remoteName, enabled).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType26($result);
-    }));
-}
-
-/**
- * TestBoundRemotes 并发检测当前仓库所有已绑定远程源的网络连接与身份认证可用性
- * @param {string} repoPath
- * @returns {$CancellablePromise<$models.RemotePushDetail[]>}
- */
-export function TestBoundRemotes(repoPath) {
-    return $Call.ByID(1729978742, repoPath).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType41($result);
-    }));
-}
-
 // Private type creation functions
 const $$createType0 = $models.RepoInfo.createFrom;
 const $$createType1 = $Create.Nullable($$createType0);
-const $$createType2 = $models.BranchCompareResult.createFrom;
-const $$createType3 = $Create.Nullable($$createType2);
-const $$createType4 = $models.FileDiffResult.createFrom;
+const $$createType2 = $models.RemoteInfo.createFrom;
+const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = $models.BranchCompareResult.createFrom;
 const $$createType5 = $Create.Nullable($$createType4);
-const $$createType6 = $models.CommandLogEntry.createFrom;
-const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = $models.CommitDetail.createFrom;
-const $$createType9 = $Create.Nullable($$createType8);
-const $$createType10 = $models.CommitNode.createFrom;
-const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = $models.BlameLine.createFrom;
-const $$createType13 = $Create.Array($$createType12);
-const $$createType14 = $models.GitConfigItem.createFrom;
-const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = $models.PullRequestInfo.createFrom;
-const $$createType17 = $Create.Nullable($$createType16);
-const $$createType18 = $models.RepoStatus.createFrom;
-const $$createType19 = $Create.Nullable($$createType18);
-const $$createType20 = $Create.Array($$createType0);
-const $$createType21 = $models.BranchInfo.createFrom;
-const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = $models.ReflogEntry.createFrom;
-const $$createType24 = $Create.Array($$createType23);
-const $$createType25 = $models.RemoteInfo.createFrom;
-const $$createType26 = $Create.Array($$createType25);
-const $$createType27 = $models.RepoTreeEntry.createFrom;
-const $$createType28 = $Create.Array($$createType27);
-const $$createType29 = $models.StashInfo.createFrom;
-const $$createType30 = $Create.Array($$createType29);
-const $$createType31 = $models.SubmoduleInfo.createFrom;
-const $$createType32 = $Create.Array($$createType31);
-const $$createType33 = $models.TagInfo.createFrom;
-const $$createType34 = $Create.Array($$createType33);
-const $$createType35 = $models.WorktreeInfo.createFrom;
-const $$createType36 = $Create.Array($$createType35);
-const $$createType37 = $Create.Array($Create.Any);
+const $$createType6 = $Create.Array($Create.Any);
+const $$createType7 = $models.FileDiffResult.createFrom;
+const $$createType8 = $Create.Nullable($$createType7);
+const $$createType9 = $models.CommandLogEntry.createFrom;
+const $$createType10 = $Create.Array($$createType9);
+const $$createType11 = $models.CommitDetail.createFrom;
+const $$createType12 = $Create.Nullable($$createType11);
+const $$createType13 = $models.CommitNode.createFrom;
+const $$createType14 = $Create.Array($$createType13);
+const $$createType15 = $models.BlameLine.createFrom;
+const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = $models.GitConfigItem.createFrom;
+const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = $models.PullRequestInfo.createFrom;
+const $$createType20 = $Create.Nullable($$createType19);
+const $$createType21 = $models.RepoStatus.createFrom;
+const $$createType22 = $Create.Nullable($$createType21);
+const $$createType23 = $Create.Array($$createType0);
+const $$createType24 = $models.BranchInfo.createFrom;
+const $$createType25 = $Create.Array($$createType24);
+const $$createType26 = $models.ReflogEntry.createFrom;
+const $$createType27 = $Create.Array($$createType26);
+const $$createType28 = $models.RepoTreeEntry.createFrom;
+const $$createType29 = $Create.Array($$createType28);
+const $$createType30 = $models.StashInfo.createFrom;
+const $$createType31 = $Create.Array($$createType30);
+const $$createType32 = $models.SubmoduleInfo.createFrom;
+const $$createType33 = $Create.Array($$createType32);
+const $$createType34 = $models.TagInfo.createFrom;
+const $$createType35 = $Create.Array($$createType34);
+const $$createType36 = $models.WorktreeInfo.createFrom;
+const $$createType37 = $Create.Array($$createType36);
 const $$createType38 = $models.MultiPushResult.createFrom;
 const $$createType39 = $Create.Nullable($$createType38);
 const $$createType40 = $models.RemotePushDetail.createFrom;

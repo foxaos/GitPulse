@@ -8,6 +8,7 @@ import {
   Play,
   SkipForward,
   XOctagon,
+  Loader2,
 } from "lucide-react";
 import type {
   BranchInfo,
@@ -59,6 +60,10 @@ import {
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
 import { CommandLogDrawer } from "./components/CommandLogDrawer";
 import { StageCommitModal } from "./components/StageCommitModal";
+import {
+  PushProgressModal,
+  type PushProgressState,
+} from "./components/PushProgressModal";
 import { useI18n } from "./i18n";
 
 interface ToastMsg {
@@ -100,6 +105,18 @@ export const App: React.FC = () => {
   });
   const autoRefreshInFlightRef = useRef(false);
   const [busy, setBusy] = useState(false);
+  // 启动进入界面时的全局加载进度提示（防止长耗时加载期间空白/闪现空状态）
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [startupProgress, setStartupProgress] = useState<{
+    phaseText: string;
+    percent: number;
+    elapsedSec: number;
+  }>({
+    phaseText: "正在初始化 GitPulse 并读取本地仓库列表...",
+    percent: 12,
+    elapsedSec: 0,
+  });
+  const startupStartAtRef = useRef<number>(Date.now());
 
   // 批量扫描仓库实时进度状态
   const [showScanModal, setShowScanModal] = useState(false);
@@ -155,6 +172,9 @@ export const App: React.FC = () => {
   const [prSourceBranch, setPrSourceBranch] = useState<string | null>(null);
   const [pushRejectedInfo, setPushRejectedInfo] =
     useState<NonFastForwardPushInfo | null>(null);
+  const [pushProgress, setPushProgress] = useState<PushProgressState | null>(null);
+  const pushStartAtRef = useRef<number>(0);
+  const pushAutoCloseTimerRef = useRef<number | null>(null);
 
   const [showPalette, setShowPalette] = useState(false);
   const [logExpanded, setLogExpanded] = useState(false);
@@ -312,11 +332,41 @@ export const App: React.FC = () => {
     }
   }, [activeRepo, logFilter, loadCommitGraph, refreshRepoList, addToast]);
 
+  // 启动加载期间每 250ms 推进进度条与实时已耗时秒数
+  useEffect(() => {
+    if (!initialLoading) return;
+    const timer = window.setInterval(() => {
+      const elapsedSec = (Date.now() - startupStartAtRef.current) / 1000;
+      setStartupProgress((prev) => ({
+        ...prev,
+        percent: prev.percent < 86 ? Math.min(86, prev.percent + 1.4) : prev.percent,
+        elapsedSec,
+      }));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [initialLoading]);
+
   // 初始化启动加载
   useEffect(() => {
+    startupStartAtRef.current = Date.now();
+    setStartupProgress({
+      phaseText: tr(
+        "正在检测 Git 环境并读取本地仓库列表...",
+        "Checking Git environment and loading repository list..."
+      ),
+      percent: 14,
+      elapsedSec: 0,
+    });
+
     gitApi
       .getGitVersion()
-      .then((v) => setGitVersion(v))
+      .then((v) => {
+        setGitVersion(v);
+        setStartupProgress((prev) => ({
+          ...prev,
+          percent: Math.max(prev.percent, 28),
+        }));
+      })
       .catch((err) => addToast("error", extractErrorMessage(err)));
 
     gitApi
@@ -324,7 +374,24 @@ export const App: React.FC = () => {
       .then((logs) => setCommandLogs(logs || []))
       .catch(() => {});
 
-    refreshRepoList(true);
+    refreshRepoList(true)
+      .then((list) => {
+        if (!list || list.length === 0) {
+          setInitialLoading(false);
+        } else {
+          setStartupProgress((prev) => ({
+            ...prev,
+            phaseText: tr(
+              `已读取 ${list.length} 个仓库，正在加载「${list[0].name}」状态与提交历史...`,
+              `Found ${list.length} repositories, loading "${list[0].name}" status and history...`
+            ),
+            percent: Math.max(prev.percent, 62),
+          }));
+        }
+      })
+      .catch(() => {
+        setInitialLoading(false);
+      });
   }, []);
 
   // 切换活动仓库时加载完整数据
@@ -335,7 +402,14 @@ export const App: React.FC = () => {
     setSelectedCommit(null);
     setSelectedCommitFile(null);
     setCommitFileDiff(null);
-    refreshActiveRepo();
+    refreshActiveRepo().finally(() => {
+      setStartupProgress((prev) => ({
+        ...prev,
+        phaseText: tr("加载完成", "Ready"),
+        percent: 100,
+      }));
+      setInitialLoading(false);
+    });
   }, [activeRepoId]);
 
   // 当存在冲突文件且当前未选中有效冲突/变更项时，自动定位首个冲突文件以便立即展示冲突点
@@ -640,6 +714,112 @@ export const App: React.FC = () => {
     }
   };
 
+  // 推送进度小窗口：运行期间每 250ms 更新已耗时与平滑进度
+  const isPushRunning = pushProgress?.open && pushProgress?.status === "running";
+  useEffect(() => {
+    if (!isPushRunning) return;
+    const timer = window.setInterval(() => {
+      const elapsedSec = (Date.now() - pushStartAtRef.current) / 1000;
+      setPushProgress((prev) => {
+        if (!prev || prev.status !== "running") return prev;
+        const nextPercent =
+          prev.percent < 84 ? Math.min(84, prev.percent + 2.0) : prev.percent;
+        return {
+          ...prev,
+          percent: nextPercent,
+          elapsedSec,
+        };
+      });
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [isPushRunning]);
+
+  const runPushWithProgress = async (
+    opts: {
+      title: string;
+      targetDesc: string;
+      phaseText?: string;
+    },
+    fn: () => Promise<string | void>,
+    fallbackOkMsg: string
+  ) => {
+    if (pushAutoCloseTimerRef.current !== null) {
+      window.clearTimeout(pushAutoCloseTimerRef.current);
+      pushAutoCloseTimerRef.current = null;
+    }
+    pushStartAtRef.current = Date.now();
+    setBusy(true);
+    setPushProgress({
+      open: true,
+      title: opts.title,
+      repoName: activeRepo?.name || "",
+      targetDesc: opts.targetDesc,
+      phaseText:
+        opts.phaseText ||
+        tr("正在连接远程仓库并推送提交，请稍候...", "Connecting to remote and pushing..."),
+      percent: 18,
+      elapsedSec: 0,
+      status: "running",
+    });
+    try {
+      const customOut = await fn();
+      const finalMsg =
+        typeof customOut === "string" && customOut.trim()
+          ? customOut.trim()
+          : fallbackOkMsg;
+      setPushProgress((prev) =>
+        prev
+          ? {
+              ...prev,
+              phaseText: tr("推送完成，正在同步仓库状态...", "Push done, refreshing status..."),
+              percent: 92,
+              elapsedSec: (Date.now() - pushStartAtRef.current) / 1000,
+            }
+          : prev
+      );
+      await refreshActiveRepo();
+      addToast("success", finalMsg);
+      setPushProgress((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: "success",
+              phaseText: tr("推送成功！", "Push completed!"),
+              percent: 100,
+              elapsedSec: (Date.now() - pushStartAtRef.current) / 1000,
+              detailMessage: finalMsg,
+            }
+          : prev
+      );
+      pushAutoCloseTimerRef.current = window.setTimeout(() => {
+        setPushProgress((cur) => (cur?.status === "success" ? null : cur));
+        pushAutoCloseTimerRef.current = null;
+      }, 1000);
+    } catch (err) {
+      const msg = extractErrorMessage(err);
+      await refreshActiveRepo();
+      if (tryHandlePushRejected(msg)) {
+        setPushProgress(null);
+      } else {
+        addToast("error", msg);
+        setPushProgress((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: "error",
+                phaseText: tr("推送失败", "Push failed"),
+                percent: 100,
+                elapsedSec: (Date.now() - pushStartAtRef.current) / 1000,
+                detailMessage: msg,
+              }
+            : prev
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSwitchBranchRaw = (encoded: string) => {
     if (!activeRepo) return;
     const autoStash = encoded.endsWith("::__autostash__");
@@ -829,9 +1009,17 @@ export const App: React.FC = () => {
           category: "远程同步",
           run: () => {
             setShowPalette(false);
-            runRepoTask(
+            const boundNames = remotes
+              .filter((r) => r.syncPush !== false)
+              .map((r) => r.name)
+              .join(", ");
+            runPushWithProgress(
+              {
+                title: tr("正在推送到远程", "Pushing to Remote"),
+                targetDesc: `${status?.currentBranch || "HEAD"}${boundNames ? ` → ${boundNames}` : ""}`,
+              },
               async () => {
-                await gitApi.push(activeRepo.path, {
+                const out = await gitApi.push(activeRepo.path, {
                   remote: "",
                   branch: "",
                   setUpstream: false,
@@ -839,6 +1027,7 @@ export const App: React.FC = () => {
                   pushTags,
                   skipTags: !pushTags,
                 });
+                return out;
               },
               pushTags && tags.length > 0
                 ? "已成功推送分支及本地标签到远程仓库"
@@ -852,7 +1041,12 @@ export const App: React.FC = () => {
           category: "远程同步",
           run: () => {
             setShowPalette(false);
-            runRepoTask(
+            runPushWithProgress(
+              {
+                title: tr("正在推送全部标签", "Pushing All Tags"),
+                targetDesc: "--tags",
+                phaseText: tr("正在推送所有本地标签到远程仓库，请稍候...", "Pushing all local tags to remote..."),
+              },
               async () => {
                 await gitApi.pushTag(activeRepo.path, "", "--tags");
               },
@@ -872,7 +1066,11 @@ export const App: React.FC = () => {
               )
             )
               return;
-            runRepoTask(
+            runPushWithProgress(
+              {
+                title: tr("正在执行安全强推", "Force Pushing (--force-with-lease)"),
+                targetDesc: `${status?.currentBranch || "HEAD"} (--force-with-lease)`,
+              },
               async () => {
                 await gitApi.push(activeRepo.path, {
                   remote: "",
@@ -1058,38 +1256,52 @@ export const App: React.FC = () => {
               )
             }
             onPush={() => {
+              if (!activeRepo) return;
               const boundList = remotes.filter((r) => r.syncPush !== false);
-              let okMsg = "";
-              runRepoTask(async () => {
-                if (!activeRepo) return;
-                const out = await gitApi.push(activeRepo.path, {
-                  remote: "",
-                  branch: "",
-                  setUpstream: false,
-                  forceWithLease: false,
-                  pushTags,
-                  skipTags: !pushTags,
-                });
-                okMsg =
-                  boundList.length > 1 && out
-                    ? out
-                    : pushTags && tags.length > 0
-                    ? tr("推送成功（已同步所有本地标签）！", "Pushed branch and tags successfully!")
-                    : tr("推送成功！", "Pushed successfully!");
-                addToast("success", okMsg);
-              });
+              const boundNames = boundList.map((r) => r.name).join(", ");
+              const defaultOk =
+                pushTags && tags.length > 0
+                  ? tr("推送成功（已同步所有本地标签）！", "Pushed branch and tags successfully!")
+                  : tr("推送成功！", "Pushed successfully!");
+              runPushWithProgress(
+                {
+                  title: tr("正在推送到远程仓库", "Pushing to Remote"),
+                  targetDesc: `${status?.currentBranch || "HEAD"}${boundNames ? ` → ${boundNames}` : ""}`,
+                },
+                async () => {
+                  const out = await gitApi.push(activeRepo.path, {
+                    remote: "",
+                    branch: "",
+                    setUpstream: false,
+                    forceWithLease: false,
+                    pushTags,
+                    skipTags: !pushTags,
+                  });
+                  return boundList.length > 1 && out ? out : defaultOk;
+                },
+                defaultOk
+              );
             }}
             pushTags={pushTags}
             tagsCount={tags.length}
             onTogglePushTags={() => setPushTags((v) => !v)}
-            onPushAllTags={() =>
-              runRepoTask(
+            onPushAllTags={() => {
+              if (!activeRepo) return;
+              runPushWithProgress(
+                {
+                  title: tr("正在推送所有本地标签", "Pushing All Local Tags"),
+                  targetDesc: "--tags",
+                  phaseText: tr(
+                    "正在推送所有本地标签到远程仓库，请稍候...",
+                    "Pushing all local tags to remote..."
+                  ),
+                },
                 async () => {
-                  if (activeRepo) await gitApi.pushTag(activeRepo.path, "", "--tags");
+                  await gitApi.pushTag(activeRepo.path, "", "--tags");
                 },
                 tr("已将所有本地标签推送到远程仓库！", "Pushed all local tags to remote!")
-              )
-            }
+              );
+            }}
             onForcePush={() => {
               if (!activeRepo) return;
               if (
@@ -1101,7 +1313,11 @@ export const App: React.FC = () => {
                 )
               )
                 return;
-              runRepoTask(
+              runPushWithProgress(
+                {
+                  title: tr("正在执行安全强推", "Force Pushing (--force-with-lease)"),
+                  targetDesc: `${status?.currentBranch || "HEAD"} (--force-with-lease)`,
+                },
                 async () => {
                   await gitApi.push(activeRepo.path, {
                     remote: "",
@@ -1216,8 +1432,55 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          {/* 空状态引导首页 vs 活动仓库工作区 */}
-          {!activeRepo ? (
+          {/* 启动加载中进度视图 vs 空状态引导首页 vs 活动仓库工作区 */}
+          {initialLoading && !status ? (
+            <div className="startup-loading-shell" role="status" aria-live="polite">
+              <div className="startup-loading-card">
+                <img
+                  src="/logo.svg"
+                  alt="GitPulse"
+                  style={{ width: 58, height: 58, borderRadius: 14, flexShrink: 0 }}
+                />
+                <div style={{ textAlign: "center" }}>
+                  <h2 style={{ fontSize: 18, marginBottom: 6 }}>
+                    {tr("正在加载仓库数据…", "Loading Repository Data…")}
+                  </h2>
+                  <p style={{ color: "var(--text-secondary)", fontSize: 12.5 }}>
+                    {startupProgress.phaseText}
+                  </p>
+                </div>
+
+                <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div className="commit-progress-header">
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <Loader2 size={14} className="spin" color="var(--accent)" />
+                      <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                        {tr("正在扫描本地 Git 仓库状态", "Scanning local Git repositories")}
+                      </span>
+                    </div>
+                    <span className="mono" style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                      {Math.round(startupProgress.percent)}% · {startupProgress.elapsedSec.toFixed(1)}s
+                    </span>
+                  </div>
+                  <div className="progress-track" style={{ height: 8 }}>
+                    <div
+                      className="progress-fill commit-progress-fill"
+                      style={{
+                        width: `${Math.min(100, Math.max(8, startupProgress.percent))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ fontSize: 11.5, color: "var(--text-muted)", textAlign: "center" }}>
+                  {tr(
+                    "仓库较多时首次读取分支、变更与提交图谱可能需要数秒，请稍候…",
+                    "Reading branches, changes, and commit graphs may take a few seconds with many repos…"
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : !activeRepo ? (
             <div
               style={{
                 flex: 1,
@@ -1404,7 +1667,11 @@ export const App: React.FC = () => {
                     const slash = b.upstream.indexOf("/");
                     const rem = slash > 0 ? b.upstream.slice(0, slash) : "origin";
                     const rBr = slash > 0 ? b.upstream.slice(slash + 1) : b.name;
-                    runRepoTask(
+                    runPushWithProgress(
+                      {
+                        title: tr("正在推送分支", "Pushing Branch"),
+                        targetDesc: `${b.name} → ${b.upstream}`,
+                      },
                       async () => {
                         await gitApi.push(activeRepo.path, {
                           remote: rem,
@@ -1419,7 +1686,11 @@ export const App: React.FC = () => {
                     );
                   }}
                   onPushBranchToRemote={(localBranch, rem, rBr, setUp) =>
-                    runRepoTask(
+                    runPushWithProgress(
+                      {
+                        title: tr("正在推送分支", "Pushing Branch"),
+                        targetDesc: `${localBranch} → ${rem}/${rBr}`,
+                      },
                       async () => {
                         await gitApi.push(activeRepo.path, {
                           remote: rem,
@@ -1435,21 +1706,25 @@ export const App: React.FC = () => {
                     )
                   }
                   onPushBranchToMultipleRemotes={(localBranch, targetRemotes) =>
-                    runRepoTask(async () => {
-                      const out = await gitApi.push(activeRepo.path, {
-                        remote: "",
-                        remotes: targetRemotes,
-                        branch: localBranch,
-                        setUpstream: true,
-                        forceWithLease: false,
-                        pushTags,
-                        skipTags: !pushTags,
-                      });
-                      addToast(
-                        "success",
-                        out || `已将 ${localBranch} 同时推送到 ${targetRemotes.join("、")}`
-                      );
-                    })
+                    runPushWithProgress(
+                      {
+                        title: tr("正在多源同步推送", "Pushing to Multiple Remotes"),
+                        targetDesc: `${localBranch} → ${targetRemotes.join(", ")}`,
+                      },
+                      async () => {
+                        const out = await gitApi.push(activeRepo.path, {
+                          remote: "",
+                          remotes: targetRemotes,
+                          branch: localBranch,
+                          setUpstream: true,
+                          forceWithLease: false,
+                          pushTags,
+                          skipTags: !pushTags,
+                        });
+                        return out;
+                      },
+                      `已将 ${localBranch} 同时推送到 ${targetRemotes.join("、")}`
+                    )
                   }
                   onOpenCustomPushModal={(b) => setCustomPushBranch(b)}
                   onSetUpstream={(localBranch, upstream) =>
@@ -1932,24 +2207,30 @@ export const App: React.FC = () => {
           if (!activeRepo) return;
           const multiTargets =
             selectedRemotes && selectedRemotes.length > 1 ? selectedRemotes : undefined;
-          runRepoTask(async () => {
-            const out = await gitApi.push(activeRepo.path, {
-              remote: multiTargets ? "" : rem,
-              remotes: multiTargets,
-              branch: `${localBr}:${remBr}`,
-              setUpstream: setUp,
-              forceWithLease: forceLease,
-              pushTags: includeTags,
-              skipTags: !includeTags,
-              singleRemote: !multiTargets,
-            });
-            addToast(
-              "success",
-              multiTargets
-                ? out || `已同时推送 ${localBr} 到 ${multiTargets.join("、")}`
-                : `已推送 ${localBr} 到 ${rem}/${remBr}`
-            );
-          });
+          runPushWithProgress(
+            {
+              title: tr("正在推送分支", "Pushing Branch"),
+              targetDesc: multiTargets
+                ? `${localBr} → ${multiTargets.join(", ")}`
+                : `${localBr} → ${rem}/${remBr}`,
+            },
+            async () => {
+              const out = await gitApi.push(activeRepo.path, {
+                remote: multiTargets ? "" : rem,
+                remotes: multiTargets,
+                branch: `${localBr}:${remBr}`,
+                setUpstream: setUp,
+                forceWithLease: forceLease,
+                pushTags: includeTags,
+                skipTags: !includeTags,
+                singleRemote: !multiTargets,
+              });
+              return multiTargets ? out : undefined;
+            },
+            multiTargets
+              ? `已同时推送 ${localBr} 到 ${multiTargets.join("、")}`
+              : `已推送 ${localBr} 到 ${rem}/${remBr}`
+          );
         }}
       />
 
@@ -2129,6 +2410,12 @@ export const App: React.FC = () => {
         onSwitchBranch={handleSwitchBranchRaw}
         onRefreshAll={refreshActiveRepo}
         onClose={() => setShowPalette(false)}
+      />
+
+      {/* 推送进度提示小窗口 */}
+      <PushProgressModal
+        state={pushProgress}
+        onClose={() => setPushProgress(null)}
       />
 
       {/* 右下角轻提示通知栈 */}
