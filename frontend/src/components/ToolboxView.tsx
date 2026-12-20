@@ -22,9 +22,18 @@ import {
   ArrowUpFromLine,
 } from "lucide-react";
 import { inferPlatformLabel } from "./BranchAndScanModals";
+import {
+  PLATFORM_CATALOG,
+  detectPlatformFromUrlOrName,
+  formatPlatformAccountOption,
+  getAccountsForPlatform,
+  getDefaultAccountForPlatform,
+  normalizePlatformKey,
+} from "../utils/platformAccounts";
 import type {
   BranchInfo,
   GitConfigItem,
+  PlatformAccount,
   ReflogEntry,
   RemoteInfo,
   SubmoduleInfo,
@@ -37,10 +46,12 @@ interface ToolboxViewProps {
   repoState: string;
   branches: BranchInfo[];
   remotes: RemoteInfo[];
+  platformAccounts?: PlatformAccount[];
   currentBranch?: string;
   pushTags?: boolean;
   initialSection?: "reflog" | "worktrees" | "submodules" | "bisect" | "settings";
   onOpenRemoteModal?: () => void;
+  onOpenAccountManager?: (initialPlatform?: string) => void;
   onRefreshAll: () => void;
   onImportWorktreeAsRepo: (dirPath: string) => void;
   onToast: (type: "success" | "error" | "info", msg: string) => void;
@@ -51,10 +62,12 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
   repoState,
   branches,
   remotes,
+  platformAccounts = [],
   currentBranch = "",
   pushTags = true,
   initialSection = "reflog",
   onOpenRemoteModal,
+  onOpenAccountManager,
   onRefreshAll,
   onImportWorktreeAsRepo,
   onToast,
@@ -84,11 +97,39 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
   const [bisectRef, setBisectRef] = useState("");
   // 5. Remotes (with Username & Password/Token) & Config & Gitignore
   const [newRemoteName, setNewRemoteName] = useState("origin");
+  const [newRemotePlatform, setNewRemotePlatform] = useState("");
   const [newRemoteUrl, setNewRemoteUrl] = useState("");
   const [newRemoteUser, setNewRemoteUser] = useState("");
   const [newRemotePass, setNewRemotePass] = useState("");
+  const [newRemoteAccId, setNewRemoteAccId] = useState("");
+  const [newRemoteAutoFilled, setNewRemoteAutoFilled] = useState(false);
   const [newRemoteSyncPush, setNewRemoteSyncPush] = useState(true);
   const [showNewPass, setShowNewPass] = useState(false);
+
+  const effectiveTbPlat =
+    normalizePlatformKey(newRemotePlatform) ||
+    detectPlatformFromUrlOrName(newRemoteUrl, newRemoteName, platformAccounts);
+  const tbMatchedAccounts = effectiveTbPlat
+    ? getAccountsForPlatform(platformAccounts, effectiveTbPlat, newRemoteUrl)
+    : [];
+
+  const applyTbPlatformAutoFill = (plat: string, currentUrl: string) => {
+    const norm = normalizePlatformKey(plat);
+    const def = norm
+      ? getDefaultAccountForPlatform(platformAccounts, norm, currentUrl)
+      : null;
+    if (def) {
+      setNewRemoteUser(def.username);
+      setNewRemotePass(def.password);
+      setNewRemoteAccId(def.id);
+      setNewRemoteAutoFilled(true);
+    } else if (newRemoteAutoFilled) {
+      setNewRemoteUser("");
+      setNewRemotePass("");
+      setNewRemoteAccId("__manual__");
+      setNewRemoteAutoFilled(false);
+    }
+  };
   const [syncPushingNow, setSyncPushingNow] = useState(false);
 
   const boundRemotes = remotes.filter((r) => r.syncPush !== false);
@@ -749,11 +790,24 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                       </span>
                     )}
                   </div>
-                  {onOpenRemoteModal && (
-                    <button className="btn btn-xs" onClick={onOpenRemoteModal}>
-                      <Plus size={12} /> {tr("批量绑定多平台...", "Batch Bind...")}
-                    </button>
-                  )}
+                  <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                    {onOpenAccountManager && (
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        onClick={() => onOpenAccountManager(effectiveTbPlat)}
+                      >
+                        <KeyRound size={12} color="var(--accent)" />
+                        {tr("平台账号统一管理", "Platform Accounts")}
+                        {platformAccounts.length > 0 ? ` (${platformAccounts.length})` : ""}
+                      </button>
+                    )}
+                    {onOpenRemoteModal && (
+                      <button className="btn btn-xs" onClick={onOpenRemoteModal}>
+                        <Plus size={12} /> {tr("批量绑定多平台...", "Batch Bind...")}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {remotes.length > 0 && (
@@ -847,7 +901,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                   </div>
                 )}
 
-                {/* 新增远程源（支持快捷平台命名、账号密码与绑定多源同时推送） */}
+                {/* 新增远程源（支持选择平台自动带出账号、多账号下拉选择与手动输入） */}
                 <div
                   style={{
                     padding: 10,
@@ -864,7 +918,7 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                     <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
                       {tr("快捷平台：", "Presets:")}
                     </span>
-                    {["origin", "github", "gitee", "gitlab", "gitea", "backup"].map((preset) => {
+                    {["origin", "github", "gitee", "gitlab", "gitea", "codeup", "gitcode", "backup"].map((preset) => {
                       const used = remotes.some((r) => r.name === preset);
                       return (
                         <button
@@ -872,32 +926,135 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                           type="button"
                           className="btn btn-xs"
                           style={{ opacity: used ? 0.55 : 1 }}
-                          onClick={() => setNewRemoteName(used ? `${preset}-2` : preset)}
+                          onClick={() => {
+                            const nextName = used ? `${preset}-2` : preset;
+                            setNewRemoteName(nextName);
+                            const plat = detectPlatformFromUrlOrName(
+                              newRemoteUrl,
+                              preset,
+                              platformAccounts
+                            );
+                            setNewRemotePlatform(plat);
+                            applyTbPlatformAutoFill(plat, newRemoteUrl);
+                          }}
                         >
                           {preset}
                         </button>
                       );
                     })}
                   </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "92px minmax(0, 1fr)", gap: 6 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "86px 128px minmax(0, 1fr)", gap: 6 }}>
                     <input
                       type="text"
                       value={newRemoteName}
-                      onChange={(e) => setNewRemoteName(e.target.value)}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setNewRemoteName(v);
+                        const plat = detectPlatformFromUrlOrName(newRemoteUrl, v, platformAccounts);
+                        if (plat && (newRemoteAutoFilled || (!newRemoteUser.trim() && !newRemotePass))) {
+                          setNewRemotePlatform(plat);
+                          applyTbPlatformAutoFill(plat, newRemoteUrl);
+                        }
+                      }}
                       placeholder="如 gitee"
                     />
+                    <select
+                      value={normalizePlatformKey(newRemotePlatform)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNewRemotePlatform(val);
+                        const resolved =
+                          normalizePlatformKey(val) ||
+                          detectPlatformFromUrlOrName(newRemoteUrl, newRemoteName, platformAccounts);
+                        applyTbPlatformAutoFill(resolved, newRemoteUrl);
+                      }}
+                    >
+                      <option value="">
+                        {effectiveTbPlat ? tr(`自动: ${effectiveTbPlat}`, `Auto: ${effectiveTbPlat}`) : tr("选择平台", "Platform")}
+                      </option>
+                      {PLATFORM_CATALOG.map((p) => (
+                        <option key={p.key} value={p.key}>
+                          {p.key === "Custom" ? tr("自建/其他", "Custom") : p.key}
+                        </option>
+                      ))}
+                    </select>
                     <input
                       type="text"
                       value={newRemoteUrl}
-                      onChange={(e) => setNewRemoteUrl(e.target.value)}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setNewRemoteUrl(v);
+                        const urlPlat = detectPlatformFromUrlOrName(v, "", platformAccounts);
+                        if (urlPlat) {
+                          setNewRemotePlatform(urlPlat);
+                          if (newRemoteAutoFilled || (!newRemoteUser.trim() && !newRemotePass)) {
+                            applyTbPlatformAutoFill(urlPlat, v);
+                          }
+                        }
+                      }}
                       placeholder="https://... 或 git@github.com:..."
                     />
                   </div>
+
+                  {tbMatchedAccounts.length > 0 && (
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                      <span style={{ fontSize: 11.5, color: "var(--accent)" }}>
+                        {tbMatchedAccounts.length > 1
+                          ? tr(
+                              `${effectiveTbPlat} 已存 ${tbMatchedAccounts.length} 个账号，请选择：`,
+                              `Select ${effectiveTbPlat} account:`
+                            )
+                          : tr(`已匹配 ${effectiveTbPlat} 账号：`, `${effectiveTbPlat} account:`)}
+                      </span>
+                      <select
+                        style={{ flex: 1, minWidth: 150, padding: "3px 7px", fontSize: 11.5 }}
+                        value={
+                          newRemoteAccId ||
+                          (newRemoteAutoFilled && tbMatchedAccounts[0]
+                            ? tbMatchedAccounts[0].id
+                            : "__manual__")
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === "__manual__") {
+                            setNewRemoteAccId("__manual__");
+                            if (newRemoteAutoFilled) {
+                              setNewRemoteUser("");
+                              setNewRemotePass("");
+                            }
+                            setNewRemoteAutoFilled(false);
+                            return;
+                          }
+                          const picked = platformAccounts.find((a) => a.id === val);
+                          if (picked) {
+                            setNewRemoteAccId(picked.id);
+                            setNewRemoteUser(picked.username);
+                            setNewRemotePass(picked.password);
+                            setNewRemoteAutoFilled(true);
+                          }
+                        }}
+                      >
+                        {tbMatchedAccounts.map((acc) => (
+                          <option key={acc.id} value={acc.id}>
+                            {formatPlatformAccountOption(acc, tr)}
+                          </option>
+                        ))}
+                        <option value="__manual__">
+                          {tr("✎ 手动输入新账号...", "✎ Enter manually...")}
+                        </option>
+                      </select>
+                    </div>
+                  )}
+
                   <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) auto", gap: 6 }}>
                     <input
                       type="text"
                       value={newRemoteUser}
-                      onChange={(e) => setNewRemoteUser(e.target.value)}
+                      onChange={(e) => {
+                        setNewRemoteUser(e.target.value);
+                        setNewRemoteAccId("__manual__");
+                        setNewRemoteAutoFilled(false);
+                      }}
                       placeholder="账号 (私有库选填)"
                     />
                     <div style={{ display: "flex", gap: 4, minWidth: 0 }}>
@@ -905,7 +1062,11 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                         type={showNewPass ? "text" : "password"}
                         style={{ flex: 1, minWidth: 0 }}
                         value={newRemotePass}
-                        onChange={(e) => setNewRemotePass(e.target.value)}
+                        onChange={(e) => {
+                          setNewRemotePass(e.target.value);
+                          setNewRemoteAccId("__manual__");
+                          setNewRemoteAutoFilled(false);
+                        }}
                         placeholder="密码 / Token"
                       />
                       <button
@@ -934,6 +1095,8 @@ export const ToolboxView: React.FC<ToolboxViewProps> = ({
                           setNewRemoteUrl("");
                           setNewRemoteUser("");
                           setNewRemotePass("");
+                          setNewRemoteAccId("");
+                          setNewRemoteAutoFilled(false);
                           onToast(
                             "success",
                             newRemoteSyncPush

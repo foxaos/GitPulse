@@ -24,6 +24,7 @@ import type {
   BranchInfo,
   FileDiffResult,
   MultiPushResult,
+  PlatformAccount,
   PullRequestInfo,
   RemoteBindInput,
   RemoteInfo,
@@ -33,6 +34,16 @@ import type {
 import { gitApi, extractErrorMessage } from "../services/api";
 import { DiffViewer } from "./DiffViewer";
 import { useI18n } from "../i18n";
+import {
+  PLATFORM_CATALOG,
+  detectPlatformFromUrlOrName,
+  extractUrlHost,
+  formatPlatformAccountOption,
+  getAccountsForPlatform,
+  getDefaultAccountForPlatform,
+  getPlatformDisplayLabel,
+  normalizePlatformKey,
+} from "../utils/platformAccounts";
 
 /* ==================== 1. 批量扫描多仓库实时进度弹窗 ==================== */
 export const ScanProgressModal: React.FC<{
@@ -180,15 +191,19 @@ export const ScanProgressModal: React.FC<{
 };
 
 /* ==================== 2. 远程源管理与多平台同步推送绑定弹窗 ==================== */
-const REMOTE_NAME_PRESETS = [
-  { name: "origin", label: "origin" },
-  { name: "github", label: "github (GitHub)" },
-  { name: "gitee", label: "gitee (Gitee)" },
-  { name: "gitlab", label: "gitlab (GitLab)" },
-  { name: "gitea", label: "gitea (Gitea)" },
-  { name: "codeup", label: "codeup (云效)" },
-  { name: "gitcode", label: "gitcode (GitCode)" },
-  { name: "backup", label: "backup (备份源)" },
+const REMOTE_NAME_PRESETS: Array<{
+  name: string;
+  label: string;
+  platform: string;
+}> = [
+  { name: "origin", label: "origin", platform: "" },
+  { name: "github", label: "github (GitHub)", platform: "GitHub" },
+  { name: "gitee", label: "gitee (Gitee)", platform: "Gitee" },
+  { name: "gitlab", label: "gitlab (GitLab)", platform: "GitLab" },
+  { name: "gitea", label: "gitea (Gitea)", platform: "Gitea" },
+  { name: "codeup", label: "codeup (云效)", platform: "Codeup" },
+  { name: "gitcode", label: "gitcode (GitCode)", platform: "GitCode" },
+  { name: "backup", label: "backup (备份源)", platform: "" },
 ];
 
 export function inferPlatformLabel(url: string, fallback?: string): string {
@@ -207,13 +222,22 @@ export function inferPlatformLabel(url: string, fallback?: string): string {
   return fallback || "Git";
 }
 
+interface BatchRowExt extends RemoteBindInput {
+  platform?: string;
+  selectedAccountId?: string;
+  autoFilled?: boolean;
+}
+
 export const RemoteConfigModal: React.FC<{
   open: boolean;
   repoPath: string;
   remotes: RemoteInfo[];
+  platformAccounts?: PlatformAccount[];
   currentBranch?: string;
   pushTags?: boolean;
   onPushRejected?: (errMsg: string) => boolean;
+  onOpenAccountManager?: (initialPlatform?: string) => void;
+  onPlatformAccountsChanged?: (next: PlatformAccount[]) => void;
   onClose: () => void;
   onRefreshAll: () => void;
   onToast: (type: "success" | "error" | "info", msg: string) => void;
@@ -221,26 +245,33 @@ export const RemoteConfigModal: React.FC<{
   open,
   repoPath,
   remotes,
+  platformAccounts = [],
   currentBranch = "",
   pushTags = true,
   onPushRejected,
+  onOpenAccountManager,
+  onPlatformAccountsChanged,
   onClose,
   onRefreshAll,
   onToast,
 }) => {
-  const { tr } = useI18n();
+  const { lang, tr } = useI18n();
   const [addMode, setAddMode] = useState<"single" | "batch">("single");
 
-  // 单个新增状态
+  // 单个新增状态 + 平台与多账号自动匹配状态
   const [newName, setNewName] = useState("origin");
+  const [newPlatform, setNewPlatform] = useState<string>("");
   const [newUrl, setNewUrl] = useState("");
   const [newUser, setNewUser] = useState("");
   const [newPass, setNewPass] = useState("");
+  const [selectedAccountId, setSelectedAccountId] = useState<string>("");
+  const [isAutoFilled, setIsAutoFilled] = useState<boolean>(false);
+  const [saveManualAccount, setSaveManualAccount] = useState<boolean>(true);
   const [newSyncPush, setNewSyncPush] = useState(true);
   const [showNewPass, setShowNewPass] = useState(false);
 
   // 批量绑定多平台状态
-  const [batchRows, setBatchRows] = useState<RemoteBindInput[]>([]);
+  const [batchRows, setBatchRows] = useState<BatchRowExt[]>([]);
   const [batchSubmitting, setBatchSubmitting] = useState(false);
 
   // 编辑单个已有远程源状态
@@ -249,6 +280,7 @@ export const RemoteConfigModal: React.FC<{
   const [editUrl, setEditUrl] = useState("");
   const [editUser, setEditUser] = useState("");
   const [editPass, setEditPass] = useState("");
+  const [editSelectedAccId, setEditSelectedAccId] = useState<string>("");
   const [showEditPass, setShowEditPass] = useState(false);
 
   // 连接检测与一键多源同步推送状态
@@ -268,7 +300,40 @@ export const RemoteConfigModal: React.FC<{
     return `remote-${existing.length + 1}`;
   };
 
-  const buildDefaultBatchRows = (existing: RemoteInfo[]): RemoteBindInput[] => {
+  const buildBatchRowWithAutoAccount = (
+    remoteName: string,
+    accs: PlatformAccount[]
+  ): BatchRowExt => {
+    const plat = detectPlatformFromUrlOrName("", remoteName, accs);
+    const defAcc = plat ? getDefaultAccountForPlatform(accs, plat) : null;
+    if (defAcc) {
+      return {
+        name: remoteName,
+        url: "",
+        username: defAcc.username,
+        password: defAcc.password,
+        syncPush: true,
+        platform: plat,
+        selectedAccountId: defAcc.id,
+        autoFilled: true,
+      };
+    }
+    return {
+      name: remoteName,
+      url: "",
+      username: "",
+      password: "",
+      syncPush: true,
+      platform: plat,
+      selectedAccountId: "__manual__",
+      autoFilled: false,
+    };
+  };
+
+  const buildDefaultBatchRows = (
+    existing: RemoteInfo[],
+    accs: PlatformAccount[]
+  ): BatchRowExt[] => {
     const used = new Set(existing.map((r) => r.name));
     const candidates = ["origin", "github", "gitee", "gitlab", "gitea"].filter(
       (n) => !used.has(n)
@@ -276,16 +341,75 @@ export const RemoteConfigModal: React.FC<{
     const first = candidates[0] || "github";
     const second = candidates[1] || "gitee";
     return [
-      { name: first, url: "", username: "", password: "", syncPush: true },
-      { name: second, url: "", username: "", password: "", syncPush: true },
+      buildBatchRowWithAutoAccount(first, accs),
+      buildBatchRowWithAutoAccount(second, accs),
     ];
+  };
+
+  // 根据目标平台将默认账号自动填入单个添加表单
+  const applyPlatformAccountToSingleForm = (
+    targetPlatform: string,
+    currentUrl: string,
+    accs: PlatformAccount[],
+    allowClearPrevAutoFill = true
+  ) => {
+    const normPlat = normalizePlatformKey(targetPlatform);
+    if (!normPlat) {
+      if (allowClearPrevAutoFill && isAutoFilled) {
+        setNewUser("");
+        setNewPass("");
+        setSelectedAccountId("");
+        setIsAutoFilled(false);
+      }
+      return;
+    }
+    const defAcc = getDefaultAccountForPlatform(accs, normPlat, currentUrl);
+    if (defAcc) {
+      setNewUser(defAcc.username);
+      setNewPass(defAcc.password);
+      setSelectedAccountId(defAcc.id);
+      setIsAutoFilled(true);
+    } else if (allowClearPrevAutoFill && isAutoFilled) {
+      setNewUser("");
+      setNewPass("");
+      setSelectedAccountId("__manual__");
+      setIsAutoFilled(false);
+    } else if (!newUser.trim() && !newPass) {
+      setSelectedAccountId("__manual__");
+    }
   };
 
   useEffect(() => {
     if (open) {
-      setNewName(pickNextUnusedName(remotes));
+      const nextDefaultName = pickNextUnusedName(remotes);
+      const inferredPlat = detectPlatformFromUrlOrName(
+        "",
+        nextDefaultName,
+        platformAccounts
+      );
+      setNewName(nextDefaultName);
+      setNewPlatform(inferredPlat);
+      setNewUrl("");
       setNewSyncPush(true);
-      setBatchRows(buildDefaultBatchRows(remotes));
+      setShowNewPass(false);
+      setSaveManualAccount(true);
+
+      const defAcc = inferredPlat
+        ? getDefaultAccountForPlatform(platformAccounts, inferredPlat)
+        : null;
+      if (defAcc) {
+        setNewUser(defAcc.username);
+        setNewPass(defAcc.password);
+        setSelectedAccountId(defAcc.id);
+        setIsAutoFilled(true);
+      } else {
+        setNewUser("");
+        setNewPass("");
+        setSelectedAccountId("");
+        setIsAutoFilled(false);
+      }
+
+      setBatchRows(buildDefaultBatchRows(remotes, platformAccounts));
       setTestMap({});
       setLastPushResult(null);
       if (remotes.length === 1) {
@@ -295,16 +419,77 @@ export const RemoteConfigModal: React.FC<{
         setEditUrl(first.fetchUrl);
         setEditUser(first.username || "");
         setEditPass("");
+        setEditSelectedAccId("");
       } else {
         setEditingRemote(null);
       }
     }
   }, [open]);
 
+  // 当从「平台账号统一管理」新增/修改/删除账号返回时，同步刷新当前选中或待自动填充的账号信息
+  const effectiveSinglePlatform =
+    normalizePlatformKey(newPlatform) ||
+    detectPlatformFromUrlOrName(newUrl, newName, platformAccounts);
+
+  useEffect(() => {
+    if (!open) return;
+    if (selectedAccountId && selectedAccountId !== "__manual__") {
+      const stillExists = platformAccounts.find((a) => a.id === selectedAccountId);
+      if (stillExists) {
+        if (
+          isAutoFilled &&
+          (stillExists.username !== newUser || stillExists.password !== newPass)
+        ) {
+          setNewUser(stillExists.username);
+          setNewPass(stillExists.password);
+        }
+        return;
+      }
+      // 原选中的账号已被删除，自动切到同平台剩余默认账号或清空
+      applyPlatformAccountToSingleForm(
+        effectiveSinglePlatform,
+        newUrl,
+        platformAccounts,
+        true
+      );
+      return;
+    }
+
+    // 若当前尚未填写手动账号且已选定平台，新增平台账号后立即自动带出
+    if (
+      effectiveSinglePlatform &&
+      selectedAccountId !== "__manual__" &&
+      !newUser.trim() &&
+      !newPass
+    ) {
+      const defAcc = getDefaultAccountForPlatform(
+        platformAccounts,
+        effectiveSinglePlatform,
+        newUrl
+      );
+      if (defAcc) {
+        setNewUser(defAcc.username);
+        setNewPass(defAcc.password);
+        setSelectedAccountId(defAcc.id);
+        setIsAutoFilled(true);
+      }
+    }
+  }, [platformAccounts, effectiveSinglePlatform, open]);
+
   if (!open) return null;
 
   const boundRemotes = remotes.filter((r) => r.syncPush !== false);
   const allBound = remotes.length > 0 && boundRemotes.length === remotes.length;
+
+  const matchedSingleAccounts = effectiveSinglePlatform
+    ? getAccountsForPlatform(platformAccounts, effectiveSinglePlatform, newUrl)
+    : [];
+
+  const countsByPlat: Record<string, number> = {};
+  for (const a of platformAccounts) {
+    const k = normalizePlatformKey(a.platform) || "Custom";
+    countsByPlat[k] = (countsByPlat[k] || 0) + 1;
+  }
 
   const selectForEdit = (r: RemoteInfo) => {
     setEditingRemote(r.name);
@@ -312,7 +497,92 @@ export const RemoteConfigModal: React.FC<{
     setEditUrl(r.fetchUrl);
     setEditUser(r.username || "");
     setEditPass("");
+    setEditSelectedAccId("");
     setShowEditPass(false);
+  };
+
+  const handleSelectQuickPreset = (preset: {
+    name: string;
+    label: string;
+    platform: string;
+  }) => {
+    const exists = remotes.some((r) => r.name === preset.name);
+    const targetName = exists ? `${preset.name}-2` : preset.name;
+    setNewName(targetName);
+    const urlPlat = detectPlatformFromUrlOrName(newUrl, "", platformAccounts);
+    const targetPlat = preset.platform || urlPlat || "";
+    setNewPlatform(targetPlat);
+    if (targetPlat) {
+      applyPlatformAccountToSingleForm(targetPlat, newUrl, platformAccounts, true);
+    } else if (isAutoFilled && !urlPlat) {
+      setNewUser("");
+      setNewPass("");
+      setSelectedAccountId("");
+      setIsAutoFilled(false);
+    }
+  };
+
+  const handleChangeSinglePlatformSelect = (platValue: string) => {
+    setNewPlatform(platValue);
+    const resolved =
+      normalizePlatformKey(platValue) ||
+      detectPlatformFromUrlOrName(newUrl, newName, platformAccounts);
+    applyPlatformAccountToSingleForm(resolved, newUrl, platformAccounts, true);
+  };
+
+  const handleChangeSingleName = (val: string) => {
+    setNewName(val);
+    const detected = detectPlatformFromUrlOrName(newUrl, val, platformAccounts);
+    if (detected && (!newPlatform || isAutoFilled || (!newUser.trim() && !newPass))) {
+      setNewPlatform(detected);
+      if (isAutoFilled || (!newUser.trim() && !newPass)) {
+        applyPlatformAccountToSingleForm(detected, newUrl, platformAccounts, true);
+      }
+    }
+  };
+
+  const handleChangeSingleUrl = (val: string) => {
+    setNewUrl(val);
+    const detectedFromUrl = detectPlatformFromUrlOrName(val, "", platformAccounts);
+    if (detectedFromUrl) {
+      const prevPlat = effectiveSinglePlatform;
+      if (detectedFromUrl !== prevPlat) {
+        setNewPlatform(detectedFromUrl);
+      }
+      if (isAutoFilled || (!newUser.trim() && !newPass) || detectedFromUrl !== prevPlat) {
+        if (isAutoFilled || (!newUser.trim() && !newPass)) {
+          applyPlatformAccountToSingleForm(
+            detectedFromUrl,
+            val,
+            platformAccounts,
+            true
+          );
+        }
+      }
+    }
+  };
+
+  const handleChangeAccountDropdown = (accId: string) => {
+    if (accId === "__manual__") {
+      setSelectedAccountId("__manual__");
+      if (isAutoFilled) {
+        setNewUser("");
+        setNewPass("");
+      }
+      setIsAutoFilled(false);
+      return;
+    }
+    const picked = platformAccounts.find((a) => a.id === accId);
+    if (picked) {
+      const pKey = normalizePlatformKey(picked.platform);
+      if (pKey && !effectiveSinglePlatform) {
+        setNewPlatform(pKey);
+      }
+      setSelectedAccountId(picked.id);
+      setNewUser(picked.username);
+      setNewPass(picked.password);
+      setIsAutoFilled(true);
+    }
   };
 
   const handleToggleSync = async (r: RemoteInfo) => {
@@ -419,11 +689,14 @@ export const RemoteConfigModal: React.FC<{
     }
   };
 
+  const isManualNewInput =
+    !isAutoFilled && Boolean(newUser.trim() && newPass);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-card"
-        style={{ width: 720 }}
+        style={{ width: 740 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
@@ -444,9 +717,29 @@ export const RemoteConfigModal: React.FC<{
               </span>
             )}
           </div>
-          <button className="btn-ghost" onClick={onClose}>
-            <X size={16} />
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {onOpenAccountManager && (
+              <button
+                type="button"
+                className="btn btn-xs"
+                style={{ borderColor: "rgba(56, 189, 248, 0.45)", color: "var(--accent)" }}
+                onClick={() => onOpenAccountManager(effectiveSinglePlatform)}
+                title={tr(
+                  "统一管理 GitHub / Gitee / GitLab / 云效等各平台账号与访问令牌",
+                  "Manage unified accounts across Git platforms"
+                )}
+              >
+                <KeyRound size={12} />
+                <span>
+                  {tr("平台账号统一管理", "Platform Accounts")}
+                  {platformAccounts.length > 0 ? ` (${platformAccounts.length})` : ""}
+                </span>
+              </button>
+            )}
+            <button className="btn-ghost" onClick={onClose}>
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         <div className="modal-body" style={{ gap: 14 }}>
@@ -690,6 +983,12 @@ export const RemoteConfigModal: React.FC<{
                 const isBound = r.syncPush !== false;
                 const plat = inferPlatformLabel(r.pushUrl || r.fetchUrl, r.platform);
                 const testState = testMap[r.name];
+                const editPlatKey =
+                  detectPlatformFromUrlOrName(editUrl || r.fetchUrl, editName || r.name, platformAccounts) ||
+                  normalizePlatformKey(plat);
+                const editPlatAccounts = editPlatKey
+                  ? getAccountsForPlatform(platformAccounts, editPlatKey, editUrl || r.fetchUrl)
+                  : platformAccounts;
 
                 return (
                   <div
@@ -927,6 +1226,65 @@ export const RemoteConfigModal: React.FC<{
                           </div>
                         </div>
 
+                        {editPlatAccounts.length > 0 && (
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 8,
+                              flexWrap: "wrap",
+                              padding: "6px 9px",
+                              borderRadius: 6,
+                              background: "var(--bg-app)",
+                              border: "1px solid var(--border-subtle)",
+                            }}
+                          >
+                            <KeyRound size={12} color="var(--accent)" />
+                            <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                              {tr("快速选用已存平台账号：", "Fill from saved account:")}
+                            </span>
+                            <select
+                              style={{ flex: 1, minWidth: 180, padding: "4px 8px", fontSize: 12 }}
+                              value={editSelectedAccId}
+                              onChange={(e) => {
+                                const idVal = e.target.value;
+                                setEditSelectedAccId(idVal);
+                                if (!idVal || idVal === "__manual__") return;
+                                const found = platformAccounts.find((a) => a.id === idVal);
+                                if (found) {
+                                  setEditUser(found.username);
+                                  setEditPass(found.password);
+                                }
+                              }}
+                            >
+                              <option value="">
+                                {tr(
+                                  `-- 下拉选择已保存账号 (${editPlatAccounts.length} 个) 或下方手动修改 --`,
+                                  `-- Select saved account (${editPlatAccounts.length}) or edit manually --`
+                                )}
+                              </option>
+                              {editPlatAccounts.map((acc) => (
+                                <option key={acc.id} value={acc.id}>
+                                  {formatPlatformAccountOption(
+                                    acc,
+                                    tr,
+                                    !editPlatKey || editPlatKey === "Git"
+                                  )}
+                                </option>
+                              ))}
+                            </select>
+                            {onOpenAccountManager && (
+                              <button
+                                type="button"
+                                className="btn btn-xs"
+                                onClick={() => onOpenAccountManager(editPlatKey)}
+                              >
+                                {tr("管理账号", "Manage")}
+                              </button>
+                            )}
+                          </div>
+                        )}
+
                         <div
                           style={{
                             display: "grid",
@@ -939,7 +1297,10 @@ export const RemoteConfigModal: React.FC<{
                             <input
                               type="text"
                               value={editUser}
-                              onChange={(e) => setEditUser(e.target.value)}
+                              onChange={(e) => {
+                                setEditUser(e.target.value);
+                                setEditSelectedAccId("__manual__");
+                              }}
                               placeholder={tr("该平台私有仓库账号", "Platform username")}
                             />
                           </div>
@@ -954,7 +1315,10 @@ export const RemoteConfigModal: React.FC<{
                                 type={showEditPass ? "text" : "password"}
                                 style={{ flex: 1 }}
                                 value={editPass}
-                                onChange={(e) => setEditPass(e.target.value)}
+                                onChange={(e) => {
+                                  setEditPass(e.target.value);
+                                  setEditSelectedAccId("__manual__");
+                                }}
                                 placeholder={
                                   r.hasPassword
                                     ? tr("留空保持原密码不变，输入可覆盖", "Leave blank to keep saved token")
@@ -982,7 +1346,7 @@ export const RemoteConfigModal: React.FC<{
                         >
                           <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
                             {tr(
-                              "提示：不同远程平台（如 GitHub、Gitee、GitLab）的账号与 Token 彼此独立加密存储，互不干扰。",
+                              "提示：不同远程平台（如 GitHub、Gitee、GitLab）的账号与 Token 彼此独立存储，互不干扰。",
                               "Tip: Each bound remote stores its own credentials independently."
                             )}
                           </span>
@@ -1084,7 +1448,22 @@ export const RemoteConfigModal: React.FC<{
                   "Bind Additional Remote Platforms to This Repository"
                 )}
               </div>
-              <div style={{ display: "flex", gap: 4 }}>
+              <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                {onOpenAccountManager && (
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() => onOpenAccountManager(effectiveSinglePlatform)}
+                    title={tr(
+                      "添加、修改或删除统一管理的平台账号",
+                      "Add, edit, or delete saved platform accounts"
+                    )}
+                  >
+                    <KeyRound size={11} color="var(--accent)" />
+                    {tr("账号管理", "Accounts")}
+                    {platformAccounts.length > 0 ? ` (${platformAccounts.length})` : ""}
+                  </button>
+                )}
                 <button
                   type="button"
                   className={`nav-pill ${addMode === "single" ? "active" : ""}`}
@@ -1099,7 +1478,7 @@ export const RemoteConfigModal: React.FC<{
                   style={{ padding: "3px 9px", fontSize: 11.5 }}
                   onClick={() => {
                     if (batchRows.length === 0) {
-                      setBatchRows(buildDefaultBatchRows(remotes));
+                      setBatchRows(buildDefaultBatchRows(remotes, platformAccounts));
                     }
                     setAddMode("batch");
                   }}
@@ -1111,48 +1490,107 @@ export const RemoteConfigModal: React.FC<{
 
             {addMode === "single" ? (
               <>
-                {/* 快捷平台命名预设胶囊 */}
+                {/* 快捷平台命名预设胶囊（点击对应平台自动带出该平台已存账号信息） */}
                 <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
                   <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
                     {tr("快捷命名：", "Quick name:")}
                   </span>
                   {REMOTE_NAME_PRESETS.map((p) => {
                     const exists = remotes.some((r) => r.name === p.name);
+                    const isSelected =
+                      newName.trim() === p.name ||
+                      (p.platform &&
+                        effectiveSinglePlatform === p.platform &&
+                        newName.trim().startsWith(p.name));
+                    const platAccCnt = p.platform ? countsByPlat[p.platform] || 0 : 0;
                     return (
                       <button
                         key={p.name}
                         type="button"
                         className="btn btn-xs"
                         style={{
-                          opacity: exists ? 0.55 : 1,
-                          borderColor:
-                            newName.trim() === p.name ? "var(--accent)" : undefined,
-                          color:
-                            newName.trim() === p.name ? "var(--accent)" : undefined,
+                          opacity: exists && !isSelected ? 0.65 : 1,
+                          borderColor: isSelected ? "var(--accent)" : undefined,
+                          background: isSelected ? "var(--bg-active)" : undefined,
+                          color: isSelected ? "var(--accent)" : undefined,
                         }}
-                        onClick={() =>
-                          setNewName(exists ? `${p.name}-2` : p.name)
+                        onClick={() => handleSelectQuickPreset(p)}
+                        title={
+                          p.platform && platAccCnt > 0
+                            ? tr(
+                                `点击选择 ${p.platform} 并自动填入已保存账号 (共 ${platAccCnt} 个)`,
+                                `Select ${p.platform} and auto-fill saved account (${platAccCnt})`
+                              )
+                            : undefined
                         }
                       >
-                        {p.label}
+                        <span>{p.label}</span>
+                        {platAccCnt > 0 && (
+                          <span
+                            className="badge badge-success"
+                            style={{ padding: "0 4px", fontSize: 10 }}
+                          >
+                            {platAccCnt}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "130px 1fr", gap: 8 }}>
+                {/* 远程源名称 + 所属平台选择（选平台即自动匹配账号） + 仓库地址 */}
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "115px 158px 1fr",
+                    gap: 8,
+                  }}
+                >
                   <input
                     type="text"
                     value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    placeholder={tr("名称 (如 gitee)", "Name (e.g. gitee)")}
+                    onChange={(e) => handleChangeSingleName(e.target.value)}
+                    placeholder={tr("名称 (如 origin)", "Name (e.g. origin)")}
                   />
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+
+                  <select
+                    value={normalizePlatformKey(newPlatform)}
+                    onChange={(e) => handleChangeSinglePlatformSelect(e.target.value)}
+                    title={tr(
+                      "选择远程代码托管平台，自动匹配并填充该平台已存账号",
+                      "Select remote platform to auto-fill saved platform credentials"
+                    )}
+                    style={{
+                      borderColor: effectiveSinglePlatform
+                        ? "rgba(56, 189, 248, 0.45)"
+                        : undefined,
+                    }}
+                  >
+                    <option value="">
+                      {effectiveSinglePlatform
+                        ? tr(
+                            `自动识别: ${effectiveSinglePlatform}`,
+                            `Auto: ${effectiveSinglePlatform}`
+                          )
+                        : tr("选择所属平台 (自动匹配账号)", "Select Platform")}
+                    </option>
+                    {PLATFORM_CATALOG.map((p) => {
+                      const cnt = countsByPlat[p.key] || 0;
+                      return (
+                        <option key={p.key} value={p.key}>
+                          {lang === "zh" ? p.labelZh : p.labelEn}
+                          {cnt > 0 ? tr(` (${cnt}个账号)`, ` (${cnt})`) : ""}
+                        </option>
+                      );
+                    })}
+                  </select>
+
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                     <input
                       type="text"
                       style={{ flex: 1 }}
                       value={newUrl}
-                      onChange={(e) => setNewUrl(e.target.value)}
+                      onChange={(e) => handleChangeSingleUrl(e.target.value)}
                       placeholder="https://github.com/... 或 https://gitee.com/... 或 git@..."
                     />
                     {newUrl.trim() && (
@@ -1163,65 +1601,293 @@ export const RemoteConfigModal: React.FC<{
                   </div>
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 8 }}>
-                  <input
-                    type="text"
-                    value={newUser}
-                    onChange={(e) => setNewUser(e.target.value)}
-                    placeholder={tr("该平台账号 (私有库选填)", "Username (optional)")}
-                  />
-                  <div style={{ display: "flex", gap: 4 }}>
+                {/* 平台账号自动带出 / 多账号下拉选择 / 手动填写区域 */}
+                <div
+                  style={{
+                    padding: "9px 10px",
+                    borderRadius: 7,
+                    background: "var(--bg-elevated)",
+                    border:
+                      matchedSingleAccounts.length > 1
+                        ? "1px solid rgba(56, 189, 248, 0.45)"
+                        : isAutoFilled
+                        ? "1px solid rgba(34, 197, 94, 0.35)"
+                        : "1px solid var(--border-subtle)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  {/* 当该平台有多个账号（下拉供用户选择）或已有保存账号时展示选择器条 */}
+                  {(matchedSingleAccounts.length > 0 ||
+                    (!effectiveSinglePlatform && platformAccounts.length > 0)) && (
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          fontSize: 12,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <KeyRound size={13} color="var(--accent)" />
+                        {matchedSingleAccounts.length > 1 ? (
+                          <span style={{ fontWeight: 600, color: "var(--accent)" }}>
+                            {tr(
+                              `${getPlatformDisplayLabel(effectiveSinglePlatform, lang)} 已保存 ${matchedSingleAccounts.length} 个账号，请下拉选择：`,
+                              `${matchedSingleAccounts.length} ${effectiveSinglePlatform} accounts saved, select one:`
+                            )}
+                          </span>
+                        ) : matchedSingleAccounts.length === 1 ? (
+                          <span style={{ color: "var(--text-secondary)" }}>
+                            {isAutoFilled
+                              ? tr(
+                                  `已自动填入 ${getPlatformDisplayLabel(effectiveSinglePlatform, lang)} 账号：`,
+                                  `Auto-filled ${effectiveSinglePlatform} account:`
+                                )
+                              : tr(
+                                  `当前为手动输入（可切回已存 ${effectiveSinglePlatform} 账号）：`,
+                                  `Manual input (or pick saved ${effectiveSinglePlatform} account):`
+                                )}
+                          </span>
+                        ) : (
+                          <span style={{ color: "var(--text-secondary)" }}>
+                            {tr(
+                              "可直接选择已存平台账号自动填入：",
+                              "Pick a saved platform account:"
+                            )}
+                          </span>
+                        )}
+                      </div>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          flex: "1 1 240px",
+                          minWidth: 0,
+                        }}
+                      >
+                        <select
+                          style={{ flex: 1, minWidth: 160, padding: "4px 8px", fontSize: 12 }}
+                          value={
+                            selectedAccountId ||
+                            (isAutoFilled && matchedSingleAccounts[0]
+                              ? matchedSingleAccounts[0].id
+                              : "__manual__")
+                          }
+                          onChange={(e) => handleChangeAccountDropdown(e.target.value)}
+                        >
+                          {(matchedSingleAccounts.length > 0
+                            ? matchedSingleAccounts
+                            : platformAccounts
+                          ).map((acc) => (
+                            <option key={acc.id} value={acc.id}>
+                              {formatPlatformAccountOption(
+                                acc,
+                                tr,
+                                matchedSingleAccounts.length === 0
+                              )}
+                            </option>
+                          ))}
+                          <option value="__manual__">
+                            {tr(
+                              "✎ 手动输入新账号 / 自定义填写...",
+                              "✎ Enter credentials manually..."
+                            )}
+                          </option>
+                        </select>
+
+                        {onOpenAccountManager && (
+                          <button
+                            type="button"
+                            className="btn btn-xs"
+                            onClick={() => onOpenAccountManager(effectiveSinglePlatform)}
+                          >
+                            {tr("管理账号", "Manage")}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 若所选平台暂未配置统一账号，给出轻量提示与快捷添加入口 */}
+                  {effectiveSinglePlatform && matchedSingleAccounts.length === 0 && (
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        fontSize: 11.5,
+                        color: "var(--text-muted)",
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <span>
+                        {tr(
+                          `当前尚未在账号库保存 ${getPlatformDisplayLabel(effectiveSinglePlatform, lang)} 账号，可在下方直接手动输入（或点击右侧统一添加）：`,
+                          `No saved ${effectiveSinglePlatform} account yet. Enter manually below or add in Account Manager:`
+                        )}
+                      </span>
+                      {onOpenAccountManager && (
+                        <button
+                          type="button"
+                          className="btn btn-xs"
+                          onClick={() => onOpenAccountManager(effectiveSinglePlatform)}
+                        >
+                          <Plus size={11} />
+                          {tr(`添加 ${effectiveSinglePlatform} 账号`, `Add ${effectiveSinglePlatform} Account`)}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 8 }}>
                     <input
-                      type={showNewPass ? "text" : "password"}
-                      style={{ flex: 1 }}
-                      value={newPass}
-                      onChange={(e) => setNewPass(e.target.value)}
-                      placeholder={tr("密码 / 访问令牌 Token (选填)", "Password / PAT (optional)")}
+                      type="text"
+                      value={newUser}
+                      onChange={(e) => {
+                        setNewUser(e.target.value);
+                        setSelectedAccountId("__manual__");
+                        setIsAutoFilled(false);
+                      }}
+                      placeholder={tr("该平台账号 (私有库选填)", "Username (optional)")}
                     />
+                    <div style={{ display: "flex", gap: 4 }}>
+                      <input
+                        type={showNewPass ? "text" : "password"}
+                        style={{ flex: 1 }}
+                        value={newPass}
+                        onChange={(e) => {
+                          setNewPass(e.target.value);
+                          setSelectedAccountId("__manual__");
+                          setIsAutoFilled(false);
+                        }}
+                        placeholder={tr("密码 / 访问令牌 Token (选填)", "Password / PAT (optional)")}
+                      />
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => setShowNewPass((s) => !s)}
+                        title={showNewPass ? tr("隐藏密码", "Hide") : tr("显示密码", "Show")}
+                      >
+                        {showNewPass ? <EyeOff size={14} /> : <Eye size={14} />}
+                      </button>
+                    </div>
                     <button
                       type="button"
-                      className="btn-ghost"
-                      onClick={() => setShowNewPass((s) => !s)}
+                      className="btn-primary"
+                      disabled={!newName.trim() || !newUrl.trim()}
+                      onClick={async () => {
+                        try {
+                          const addedName = newName.trim();
+                          const cleanUrl = newUrl.trim();
+
+                          // 若用户手动输入了新账号密码并勾选了同步保存至平台账号库，则一并保存
+                          if (isManualNewInput && saveManualAccount) {
+                            const targetPlat =
+                              effectiveSinglePlatform ||
+                              normalizePlatformKey(inferPlatformLabel(cleanUrl)) ||
+                              "Custom";
+                            const savedAccs = await gitApi.savePlatformAccount({
+                              platform: targetPlat,
+                              host:
+                                targetPlat === "Custom" ? extractUrlHost(cleanUrl) : "",
+                              username: newUser.trim(),
+                              password: newPass,
+                            });
+                            if (onPlatformAccountsChanged) {
+                              onPlatformAccountsChanged(savedAccs);
+                            }
+                          }
+
+                          const updated = await gitApi.addRemoteWithOptions(
+                            repoPath,
+                            addedName,
+                            cleanUrl,
+                            newUser,
+                            newPass,
+                            newSyncPush
+                          );
+                          const nextName = pickNextUnusedName(updated);
+                          const nextPlat = detectPlatformFromUrlOrName(
+                            "",
+                            nextName,
+                            platformAccounts
+                          );
+                          setNewUrl("");
+                          setNewName(nextName);
+                          setNewPlatform(nextPlat);
+                          const nextDef = nextPlat
+                            ? getDefaultAccountForPlatform(platformAccounts, nextPlat)
+                            : null;
+                          if (nextDef) {
+                            setNewUser(nextDef.username);
+                            setNewPass(nextDef.password);
+                            setSelectedAccountId(nextDef.id);
+                            setIsAutoFilled(true);
+                          } else {
+                            setNewUser("");
+                            setNewPass("");
+                            setSelectedAccountId("");
+                            setIsAutoFilled(false);
+                          }
+                          onToast(
+                            "success",
+                            newSyncPush
+                              ? tr(
+                                  `已添加并绑定远程源 ${addedName}，推送代码时将自动同步至此平台`,
+                                  `Added & bound remote "${addedName}" for simultaneous push`
+                                )
+                              : tr(`已添加远程源 ${addedName}`, `Added remote "${addedName}"`)
+                          );
+                          onRefreshAll();
+                        } catch (err) {
+                          onToast("error", extractErrorMessage(err));
+                        }
+                      }}
                     >
-                      {showNewPass ? <EyeOff size={14} /> : <Eye size={14} />}
+                      <Plus size={14} /> {tr("添加远程源", "Add Remote")}
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={!newName.trim() || !newUrl.trim()}
-                    onClick={async () => {
-                      try {
-                        const addedName = newName.trim();
-                        const updated = await gitApi.addRemoteWithOptions(
-                          repoPath,
-                          addedName,
-                          newUrl.trim(),
-                          newUser,
-                          newPass,
-                          newSyncPush
-                        );
-                        setNewUrl("");
-                        setNewUser("");
-                        setNewPass("");
-                        setNewName(pickNextUnusedName(updated));
-                        onToast(
-                          "success",
-                          newSyncPush
-                            ? tr(
-                                `已添加并绑定远程源 ${addedName}，推送代码时将自动同步至此平台`,
-                                `Added & bound remote "${addedName}" for simultaneous push`
-                              )
-                            : tr(`已添加远程源 ${addedName}`, `Added remote "${addedName}"`)
-                        );
-                        onRefreshAll();
-                      } catch (err) {
-                        onToast("error", extractErrorMessage(err));
-                      }
-                    }}
-                  >
-                    <Plus size={14} /> {tr("添加远程源", "Add Remote")}
-                  </button>
+
+                  {isManualNewInput && (
+                    <label
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 11.5,
+                        color: "var(--accent)",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={saveManualAccount}
+                        onChange={(e) => setSaveManualAccount(e.target.checked)}
+                        style={{ accentColor: "var(--accent)" }}
+                      />
+                      {tr(
+                        `同时将该手动输入的账号保存到「${
+                          effectiveSinglePlatform ||
+                          inferPlatformLabel(newUrl, "远程平台")
+                        }」统一账号库（下次选择该平台自动带出）`,
+                        `Also save these manually entered credentials to Unified Platform Accounts`
+                      )}
+                    </label>
+                  )}
                 </div>
 
                 <label
@@ -1247,121 +1913,304 @@ export const RemoteConfigModal: React.FC<{
                 </label>
               </>
             ) : (
-              /* 批量绑定多个平台仓库模式 */
+              /* 批量绑定多个平台仓库模式（同样支持按平台自动填充与多账号下拉选择） */
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
                   {tr(
-                    "一次填写多个代码托管平台（例如 GitHub + Gitee + GitLab / 自建 Gitea），点击保存即可全部绑定到当前本地仓库实现多端同时推送：",
-                    "Enter multiple remote platform URLs (e.g. GitHub + Gitee + GitLab) to bind them all at once:"
+                    "一次填写多个代码托管平台（例如 GitHub + Gitee + GitLab / 自建 Gitea），选择平台或输入 URL 自动带出对应平台账号，有多个账号时可下拉切换，也可直接手动填写：",
+                    "Enter multiple remote platform URLs (e.g. GitHub + Gitee + GitLab). Matched platform accounts auto-fill automatically or let you pick from dropdown:"
                   )}
                 </div>
 
-                {batchRows.map((row, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      padding: 8,
-                      borderRadius: 6,
-                      background: "var(--bg-elevated)",
-                      border: "1px solid var(--border-subtle)",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 6,
-                    }}
-                  >
+                {batchRows.map((row, idx) => {
+                  const rowPlat =
+                    normalizePlatformKey(row.platform) ||
+                    detectPlatformFromUrlOrName(row.url, row.name, platformAccounts);
+                  const rowAccounts = rowPlat
+                    ? getAccountsForPlatform(platformAccounts, rowPlat, row.url)
+                    : [];
+
+                  return (
                     <div
+                      key={idx}
                       style={{
-                        display: "grid",
-                        gridTemplateColumns: "110px 1fr auto auto",
+                        padding: 8,
+                        borderRadius: 6,
+                        background: "var(--bg-elevated)",
+                        border: "1px solid var(--border-subtle)",
+                        display: "flex",
+                        flexDirection: "column",
                         gap: 6,
-                        alignItems: "center",
                       }}
                     >
-                      <input
-                        type="text"
-                        value={row.name}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setBatchRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, name: v } : r))
-                          );
-                        }}
-                        placeholder={tr("如 github", "e.g. github")}
-                      />
-                      <input
-                        type="text"
-                        value={row.url}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setBatchRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, url: v } : r))
-                          );
-                        }}
-                        placeholder="https://... 或 git@..."
-                      />
-                      <label
+                      <div
                         style={{
-                          display: "inline-flex",
+                          display: "grid",
+                          gridTemplateColumns: "100px 135px 1fr auto auto",
+                          gap: 6,
                           alignItems: "center",
-                          gap: 4,
-                          fontSize: 11.5,
-                          cursor: "pointer",
-                          whiteSpace: "nowrap",
                         }}
                       >
                         <input
-                          type="checkbox"
-                          checked={row.syncPush}
+                          type="text"
+                          value={row.name}
                           onChange={(e) => {
-                            const checked = e.target.checked;
+                            const v = e.target.value;
+                            const nextPlat = detectPlatformFromUrlOrName(
+                              row.url,
+                              v,
+                              platformAccounts
+                            );
+                            setBatchRows((prev) =>
+                              prev.map((r, i) => {
+                                if (i !== idx) return r;
+                                const canAuto =
+                                  r.autoFilled || (!r.username.trim() && !r.password);
+                                const defAcc =
+                                  canAuto && nextPlat
+                                    ? getDefaultAccountForPlatform(
+                                        platformAccounts,
+                                        nextPlat,
+                                        r.url
+                                      )
+                                    : null;
+                                if (defAcc) {
+                                  return {
+                                    ...r,
+                                    name: v,
+                                    platform: nextPlat,
+                                    username: defAcc.username,
+                                    password: defAcc.password,
+                                    selectedAccountId: defAcc.id,
+                                    autoFilled: true,
+                                  };
+                                }
+                                return { ...r, name: v, platform: nextPlat || r.platform };
+                              })
+                            );
+                          }}
+                          placeholder={tr("如 github", "e.g. github")}
+                        />
+
+                        <select
+                          value={rowPlat}
+                          onChange={(e) => {
+                            const chosen = e.target.value;
+                            const defAcc = chosen
+                              ? getDefaultAccountForPlatform(
+                                  platformAccounts,
+                                  chosen,
+                                  row.url
+                                )
+                              : null;
+                            setBatchRows((prev) =>
+                              prev.map((r, i) => {
+                                if (i !== idx) return r;
+                                if (defAcc) {
+                                  return {
+                                    ...r,
+                                    platform: chosen,
+                                    username: defAcc.username,
+                                    password: defAcc.password,
+                                    selectedAccountId: defAcc.id,
+                                    autoFilled: true,
+                                  };
+                                }
+                                return {
+                                  ...r,
+                                  platform: chosen,
+                                  username: r.autoFilled ? "" : r.username,
+                                  password: r.autoFilled ? "" : r.password,
+                                  selectedAccountId: "__manual__",
+                                  autoFilled: false,
+                                };
+                              })
+                            );
+                          }}
+                        >
+                          <option value="">{tr("自动识别平台", "Auto Platform")}</option>
+                          {PLATFORM_CATALOG.map((p) => (
+                            <option key={p.key} value={p.key}>
+                              {p.key === "Custom" ? tr("自建/其他", "Custom") : p.key}
+                            </option>
+                          ))}
+                        </select>
+
+                        <input
+                          type="text"
+                          value={row.url}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            const urlPlat = detectPlatformFromUrlOrName(
+                              v,
+                              "",
+                              platformAccounts
+                            );
+                            setBatchRows((prev) =>
+                              prev.map((r, i) => {
+                                if (i !== idx) return r;
+                                if (urlPlat) {
+                                  const canAuto =
+                                    r.autoFilled || (!r.username.trim() && !r.password);
+                                  const defAcc = canAuto
+                                    ? getDefaultAccountForPlatform(
+                                        platformAccounts,
+                                        urlPlat,
+                                        v
+                                      )
+                                    : null;
+                                  if (defAcc) {
+                                    return {
+                                      ...r,
+                                      url: v,
+                                      platform: urlPlat,
+                                      username: defAcc.username,
+                                      password: defAcc.password,
+                                      selectedAccountId: defAcc.id,
+                                      autoFilled: true,
+                                    };
+                                  }
+                                  return { ...r, url: v, platform: urlPlat };
+                                }
+                                return { ...r, url: v };
+                              })
+                            );
+                          }}
+                          placeholder="https://... 或 git@..."
+                        />
+
+                        <label
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                            fontSize: 11.5,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={row.syncPush}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setBatchRows((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, syncPush: checked } : r
+                                )
+                              );
+                            }}
+                          />
+                          {tr("同步推送", "Sync")}
+                        </label>
+                        {batchRows.length > 1 && (
+                          <button
+                            type="button"
+                            className="btn-ghost btn-xs"
+                            onClick={() =>
+                              setBatchRows((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            title={tr("移除此行", "Remove row")}
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </div>
+
+                      {rowAccounts.length > 0 && (
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <span style={{ fontSize: 11, color: "var(--accent)", whiteSpace: "nowrap" }}>
+                            {rowAccounts.length > 1
+                              ? tr(`${rowPlat} 多账号选择：`, `${rowPlat} Accounts:`)
+                              : tr(`${rowPlat} 已存账号：`, `${rowPlat} Account:`)}
+                          </span>
+                          <select
+                            style={{ flex: 1, padding: "3px 7px", fontSize: 11.5 }}
+                            value={row.selectedAccountId || "__manual__"}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setBatchRows((prev) =>
+                                prev.map((r, i) => {
+                                  if (i !== idx) return r;
+                                  if (val === "__manual__") {
+                                    return {
+                                      ...r,
+                                      selectedAccountId: "__manual__",
+                                      username: r.autoFilled ? "" : r.username,
+                                      password: r.autoFilled ? "" : r.password,
+                                      autoFilled: false,
+                                    };
+                                  }
+                                  const picked = platformAccounts.find((a) => a.id === val);
+                                  if (!picked) return r;
+                                  return {
+                                    ...r,
+                                    selectedAccountId: picked.id,
+                                    username: picked.username,
+                                    password: picked.password,
+                                    autoFilled: true,
+                                  };
+                                })
+                              );
+                            }}
+                          >
+                            {rowAccounts.map((acc) => (
+                              <option key={acc.id} value={acc.id}>
+                                {formatPlatformAccountOption(acc, tr)}
+                              </option>
+                            ))}
+                            <option value="__manual__">
+                              {tr("✎ 手动输入其他账号...", "✎ Manual input...")}
+                            </option>
+                          </select>
+                        </div>
+                      )}
+
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                        <input
+                          type="text"
+                          value={row.username}
+                          onChange={(e) => {
+                            const v = e.target.value;
                             setBatchRows((prev) =>
                               prev.map((r, i) =>
-                                i === idx ? { ...r, syncPush: checked } : r
+                                i === idx
+                                  ? {
+                                      ...r,
+                                      username: v,
+                                      selectedAccountId: "__manual__",
+                                      autoFilled: false,
+                                    }
+                                  : r
                               )
                             );
                           }}
+                          placeholder={tr("账号 (公开库或 SSH 可留空)", "Username (optional)")}
                         />
-                        {tr("同步推送", "Sync")}
-                      </label>
-                      {batchRows.length > 1 && (
-                        <button
-                          type="button"
-                          className="btn-ghost btn-xs"
-                          onClick={() =>
-                            setBatchRows((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          title={tr("移除此行", "Remove row")}
-                        >
-                          <X size={13} />
-                        </button>
-                      )}
+                        <input
+                          type="password"
+                          value={row.password}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setBatchRows((prev) =>
+                              prev.map((r, i) =>
+                                i === idx
+                                  ? {
+                                      ...r,
+                                      password: v,
+                                      selectedAccountId: "__manual__",
+                                      autoFilled: false,
+                                    }
+                                  : r
+                              )
+                            );
+                          }}
+                          placeholder={tr("密码 / 访问令牌 Token (选填)", "Password / PAT (optional)")}
+                        />
+                      </div>
                     </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                      <input
-                        type="text"
-                        value={row.username}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setBatchRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, username: v } : r))
-                          );
-                        }}
-                        placeholder={tr("账号 (公开库或 SSH 可留空)", "Username (optional)")}
-                      />
-                      <input
-                        type="password"
-                        value={row.password}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setBatchRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, password: v } : r))
-                          );
-                        }}
-                        placeholder={tr("密码 / 访问令牌 Token (选填)", "Password / PAT (optional)")}
-                      />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
 
                 <div
                   style={{
@@ -1386,13 +2235,7 @@ export const RemoteConfigModal: React.FC<{
                         ) || `remote-${batchRows.length + 1}`;
                       setBatchRows((prev) => [
                         ...prev,
-                        {
-                          name: suggest,
-                          url: "",
-                          username: "",
-                          password: "",
-                          syncPush: true,
-                        },
+                        buildBatchRowWithAutoAccount(suggest, platformAccounts),
                       ]);
                     }}
                   >
@@ -1407,14 +2250,20 @@ export const RemoteConfigModal: React.FC<{
                       !batchRows.some((r) => r.name.trim() && r.url.trim())
                     }
                     onClick={async () => {
-                      const valid = batchRows.filter(
-                        (r) => r.name.trim() || r.url.trim()
-                      );
+                      const valid: RemoteBindInput[] = batchRows
+                        .filter((r) => r.name.trim() || r.url.trim())
+                        .map((r) => ({
+                          name: r.name,
+                          url: r.url,
+                          username: r.username,
+                          password: r.password,
+                          syncPush: r.syncPush,
+                        }));
                       setBatchSubmitting(true);
                       try {
                         const updated = await gitApi.batchAddRemotes(repoPath, valid);
                         const boundCnt = updated.filter((r) => r.syncPush !== false).length;
-                        setBatchRows(buildDefaultBatchRows(updated));
+                        setBatchRows(buildDefaultBatchRows(updated, platformAccounts));
                         setAddMode("single");
                         setNewName(pickNextUnusedName(updated));
                         onToast(

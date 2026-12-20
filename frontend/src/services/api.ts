@@ -15,6 +15,8 @@ import type {
   InitOptions,
   LogQueryOptions,
   MultiPushResult,
+  PlatformAccount,
+  PlatformAccountInput,
   PullOptions,
   PullRequestInfo,
   PushOptions,
@@ -91,6 +93,44 @@ async function appendRulesToRepoGitIgnoreFallback(
   }
   next += toAdd.map((r) => `${r}\n`).join("");
   await rawSvc.SaveGitIgnore(repoPath, next);
+}
+
+const FALLBACK_ACCOUNTS_KEY = "gitpulse.platformAccounts.v1";
+
+function readFallbackPlatformAccounts(): PlatformAccount[] {
+  try {
+    const raw = localStorage.getItem(FALLBACK_ACCOUNTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeFallbackPlatformAccounts(list: PlatformAccount[]): PlatformAccount[] {
+  const byPlat = new Map<string, boolean>();
+  for (const item of list) {
+    if (item.isDefault) {
+      if (byPlat.get(item.platform)) {
+        item.isDefault = false;
+      } else {
+        byPlat.set(item.platform, true);
+      }
+    }
+  }
+  for (const item of list) {
+    if (!byPlat.get(item.platform)) {
+      item.isDefault = true;
+      byPlat.set(item.platform, true);
+    }
+  }
+  try {
+    localStorage.setItem(FALLBACK_ACCOUNTS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore quota errors
+  }
+  return list;
 }
 
 async function callWithFallback<T>(
@@ -514,6 +554,94 @@ export const gitApi = {
     rawSvc.RenameRemote(repoPath, oldName, newName),
   removeRemote: (repoPath: string, name: string): Promise<void> =>
     rawSvc.RemoveRemote(repoPath, name),
+
+  listPlatformAccounts: (): Promise<PlatformAccount[]> =>
+    callWithFallback("ListPlatformAccounts", [], async () =>
+      readFallbackPlatformAccounts()
+    ),
+  savePlatformAccount: (input: PlatformAccountInput): Promise<PlatformAccount[]> =>
+    callWithFallback(
+      "SavePlatformAccount",
+      [
+        {
+          id: input.id || "",
+          platform: input.platform || "GitHub",
+          host: input.host || "",
+          label: input.label || "",
+          username: input.username || "",
+          password: input.password || "",
+          isDefault: Boolean(input.isDefault),
+        },
+      ],
+      async () => {
+        const user = (input.username || "").trim();
+        if (!user) throw new Error("平台账号不能为空");
+        const list = readFallbackPlatformAccounts();
+        const plat = (input.platform || "GitHub").trim() || "GitHub";
+        const host = (input.host || "").trim().toLowerCase();
+        const label = (input.label || "").trim();
+        const now = new Date().toISOString().slice(0, 19).replace("T", " ");
+        if (!input.id) {
+          if (!input.password) throw new Error("密码或访问令牌不能为空");
+          const hasPlat = list.some((a) => a.platform === plat);
+          const isDef = Boolean(input.isDefault) || !hasPlat;
+          if (isDef) {
+            list.forEach((a) => {
+              if (a.platform === plat) a.isDefault = false;
+            });
+          }
+          list.push({
+            id: `acc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            platform: plat,
+            host,
+            label,
+            username: user,
+            password: input.password,
+            isDefault: isDef,
+            updatedAt: now,
+          });
+          return writeFallbackPlatformAccounts(list);
+        }
+        const idx = list.findIndex((a) => a.id === input.id);
+        if (idx < 0) throw new Error("未找到要修改的平台账号");
+        const prev = list[idx];
+        const nextPass = input.password || prev.password;
+        if (input.isDefault) {
+          list.forEach((a, i) => {
+            if (a.platform === plat && i !== idx) a.isDefault = false;
+          });
+        }
+        list[idx] = {
+          id: prev.id,
+          platform: plat,
+          host,
+          label,
+          username: user,
+          password: nextPass,
+          isDefault: Boolean(input.isDefault) || (prev.isDefault && prev.platform === plat),
+          updatedAt: now,
+        };
+        return writeFallbackPlatformAccounts(list);
+      }
+    ),
+  deletePlatformAccount: (accountId: string): Promise<PlatformAccount[]> =>
+    callWithFallback("DeletePlatformAccount", [accountId], async () => {
+      const list = readFallbackPlatformAccounts().filter((a) => a.id !== accountId);
+      return writeFallbackPlatformAccounts(list);
+    }),
+  setDefaultPlatformAccount: (accountId: string): Promise<PlatformAccount[]> =>
+    callWithFallback("SetDefaultPlatformAccount", [accountId], async () => {
+      const list = readFallbackPlatformAccounts();
+      const target = list.find((a) => a.id === accountId);
+      if (target) {
+        list.forEach((a) => {
+          if (a.platform === target.platform) {
+            a.isDefault = a.id === accountId;
+          }
+        });
+      }
+      return writeFallbackPlatformAccounts(list);
+    }),
 
   listRepoFiles: (repoPath: string, ref: string): Promise<RepoTreeEntry[]> =>
     rawSvc.ListRepoFiles(repoPath, ref),

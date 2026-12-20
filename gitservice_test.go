@@ -1174,3 +1174,98 @@ func TestMultiRemoteBindAndSimultaneousPush(t *testing.T) {
 		}
 	}
 }
+
+func TestUnifiedPlatformAccountsCRUDAndAutoResolve(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+
+	svc := NewGitService()
+
+	// 1. 添加同一平台 (GitHub) 的 2 个不同账号 + Gitee 1 个账号
+	list, err := svc.SavePlatformAccount(PlatformAccountInput{
+		Platform: "GitHub",
+		Label:    "个人主账号",
+		Username: "gh_personal",
+		Password: "ghp_personal_token_001",
+	})
+	if err != nil || len(list) != 1 || !list[0].IsDefault {
+		t.Fatalf("expected first GitHub account to become default, err=%v list=%+v", err, list)
+	}
+	firstGHID := list[0].ID
+
+	list, err = svc.SavePlatformAccount(PlatformAccountInput{
+		Platform:  "github",
+		Label:     "公司研发账号",
+		Username:  "gh_enterprise",
+		Password:  "ghp_corp_token_002",
+		IsDefault: false,
+	})
+	if err != nil || len(list) != 2 {
+		t.Fatalf("expected 2 GitHub accounts, err=%v list=%+v", err, list)
+	}
+	var secondGHID string
+	for _, acc := range list {
+		if acc.Username == "gh_enterprise" {
+			secondGHID = acc.ID
+			if acc.IsDefault {
+				t.Fatalf("expected second GitHub account IsDefault=false initially")
+			}
+		}
+	}
+
+	list, err = svc.SavePlatformAccount(PlatformAccountInput{
+		Platform: "Gitee",
+		Label:    "码云账号",
+		Username: "gitee_dev",
+		Password: "gitee_pat_003",
+	})
+	if err != nil || len(list) != 3 {
+		t.Fatalf("expected 3 platform accounts total, err=%v len=%d", err, len(list))
+	}
+
+	// 2. 切换 GitHub 默认账号为第二个账号
+	list, err = svc.SetDefaultPlatformAccount(secondGHID)
+	if err != nil {
+		t.Fatalf("SetDefaultPlatformAccount failed: %v", err)
+	}
+	matchedGH := svc.creds.MatchPlatformAccountForURL("https://github.com/acme/project.git")
+	if matchedGH == nil || matchedGH.Username != "gh_enterprise" || matchedGH.Password != "ghp_corp_token_002" {
+		t.Fatalf("expected default GitHub account gh_enterprise, got %+v", matchedGH)
+	}
+
+	// 3. 修改账号（密码留空时保留原密码；填写新密码时覆盖更新）
+	list, err = svc.SavePlatformAccount(PlatformAccountInput{
+		ID:        secondGHID,
+		Platform:  "GitHub",
+		Label:     "公司主研发号",
+		Username:  "gh_enterprise_v2",
+		Password:  "", // 留空保留原密码
+		IsDefault: true,
+	})
+	if err != nil {
+		t.Fatalf("update platform account with blank password failed: %v", err)
+	}
+	matchedGH2 := svc.creds.MatchPlatformAccountForURL("https://github.com/acme/project.git")
+	if matchedGH2 == nil || matchedGH2.Username != "gh_enterprise_v2" || matchedGH2.Password != "ghp_corp_token_002" {
+		t.Fatalf("expected updated username & preserved password, got %+v", matchedGH2)
+	}
+
+	// 4. 删除当前默认 GitHub 账号后，剩余的第一个 GitHub 账号应自动升为默认账号
+	list, err = svc.DeletePlatformAccount(secondGHID)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("DeletePlatformAccount failed: err=%v len=%d", err, len(list))
+	}
+	matchedGH3 := svc.creds.MatchPlatformAccountForURL("https://github.com/acme/project.git")
+	if matchedGH3 == nil || matchedGH3.Username != "gh_personal" {
+		t.Fatalf("expected remaining GitHub account gh_personal to auto-promote to default, got %+v", matchedGH3)
+	}
+
+	// 5. 重启新实例验证持久化
+	svcReloaded := NewGitService()
+	reloaded, err := svcReloaded.ListPlatformAccounts()
+	if err != nil || len(reloaded) != 2 {
+		t.Fatalf("expected 2 persisted platform accounts after reload, got err=%v list=%+v", err, reloaded)
+	}
+	_ = firstGHID
+}

@@ -9,19 +9,40 @@ import {
   Eye,
   EyeOff,
 } from "lucide-react";
-import type { CloneOptions, CommitNode, InitOptions } from "../types/git";
+import type { CloneOptions, CommitNode, InitOptions, PlatformAccount } from "../types/git";
 import { gitApi } from "../services/api";
 import { useI18n } from "../i18n";
+import {
+  PLATFORM_CATALOG,
+  detectPlatformFromUrlOrName,
+  formatPlatformAccountOption,
+  getAccountsForPlatform,
+  getDefaultAccountForPlatform,
+  getPlatformDisplayLabel,
+  normalizePlatformKey,
+} from "../utils/platformAccounts";
 
-/* ==================== 1. 克隆远程仓库弹窗（支持私有仓库账号与密码/Token） ==================== */
+/* ==================== 1. 克隆远程仓库弹窗（支持私有仓库账号与密码/Token 及平台账号自动填充） ==================== */
 export const CloneModal: React.FC<{
   open: boolean;
   busy: boolean;
+  platformAccounts?: PlatformAccount[];
+  onOpenAccountManager?: (initialPlatform?: string) => void;
   onClose: () => void;
   onSubmit: (opts: CloneOptions) => void;
-}> = ({ open, busy, onClose, onSubmit }) => {
-  const { tr } = useI18n();
+}> = ({
+  open,
+  busy,
+  platformAccounts = [],
+  onOpenAccountManager,
+  onClose,
+  onSubmit,
+}) => {
+  const { lang, tr } = useI18n();
   const [url, setUrl] = useState("");
+  const [selectedPlatform, setSelectedPlatform] = useState("");
+  const [selectedAccountId, setSelectedAccountId] = useState("");
+  const [isAutoFilled, setIsAutoFilled] = useState(false);
   const [parentDir, setParentDir] = useState("");
   const [folderName, setFolderName] = useState("");
   const [branch, setBranch] = useState("");
@@ -32,6 +53,14 @@ export const CloneModal: React.FC<{
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
 
+  const effectivePlatform =
+    normalizePlatformKey(selectedPlatform) ||
+    detectPlatformFromUrlOrName(url, "", platformAccounts);
+
+  const matchedAccounts = effectivePlatform
+    ? getAccountsForPlatform(platformAccounts, effectivePlatform, url)
+    : [];
+
   useEffect(() => {
     const trimmed = url.trim().replace(/\/+$/, "");
     if (!trimmed) return;
@@ -40,7 +69,55 @@ export const CloneModal: React.FC<{
     if (derived) setFolderName(derived);
   }, [url]);
 
+  useEffect(() => {
+    if (!open) return;
+    if (selectedAccountId && selectedAccountId !== "__manual__") {
+      const found = platformAccounts.find((a) => a.id === selectedAccountId);
+      if (found && isAutoFilled) {
+        setUsername(found.username);
+        setPassword(found.password);
+        return;
+      }
+    }
+    if (
+      effectivePlatform &&
+      selectedAccountId !== "__manual__" &&
+      !username.trim() &&
+      !password
+    ) {
+      const def = getDefaultAccountForPlatform(
+        platformAccounts,
+        effectivePlatform,
+        url
+      );
+      if (def) {
+        setUsername(def.username);
+        setPassword(def.password);
+        setSelectedAccountId(def.id);
+        setIsAutoFilled(true);
+      }
+    }
+  }, [platformAccounts, effectivePlatform, open]);
+
   if (!open) return null;
+
+  const applyPlatformChoice = (plat: string, currentUrl: string) => {
+    const norm = normalizePlatformKey(plat);
+    const def = norm
+      ? getDefaultAccountForPlatform(platformAccounts, norm, currentUrl)
+      : null;
+    if (def) {
+      setUsername(def.username);
+      setPassword(def.password);
+      setSelectedAccountId(def.id);
+      setIsAutoFilled(true);
+    } else if (isAutoFilled) {
+      setUsername("");
+      setPassword("");
+      setSelectedAccountId("__manual__");
+      setIsAutoFilled(false);
+    }
+  };
 
   const targetDir =
     parentDir && folderName
@@ -49,7 +126,7 @@ export const CloneModal: React.FC<{
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card" style={{ width: 560 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <span>{tr("克隆远程 Git 仓库 (git clone)", "Clone Remote Git Repository (git clone)")}</span>
           <button className="btn-ghost" onClick={onClose}>
@@ -72,25 +149,66 @@ export const CloneModal: React.FC<{
           }}
         >
           <div className="modal-body">
-            <div className="form-field">
-              <label>{tr("远程仓库地址 (HTTPS 或 SSH)", "Remote Repository URL (HTTPS or SSH)")}</label>
-              <input
-                type="text"
-                required
-                autoFocus
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://github.com/wailsapp/wails.git 或 git@..."
-              />
+            <div style={{ display: "grid", gridTemplateColumns: "155px 1fr", gap: 8 }}>
+              <div className="form-field">
+                <label>{tr("所属平台", "Platform")}</label>
+                <select
+                  value={normalizePlatformKey(selectedPlatform)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedPlatform(val);
+                    const resolved =
+                      normalizePlatformKey(val) ||
+                      detectPlatformFromUrlOrName(url, "", platformAccounts);
+                    applyPlatformChoice(resolved, url);
+                  }}
+                >
+                  <option value="">
+                    {effectivePlatform
+                      ? tr(`自动: ${effectivePlatform}`, `Auto: ${effectivePlatform}`)
+                      : tr("自动识别平台", "Auto Detect")}
+                  </option>
+                  {PLATFORM_CATALOG.map((p) => (
+                    <option key={p.key} value={p.key}>
+                      {lang === "zh" ? p.labelZh : p.labelEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-field">
+                <label>{tr("远程仓库地址 (HTTPS 或 SSH)", "Remote Repository URL (HTTPS or SSH)")}</label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={url}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setUrl(v);
+                    const detected = detectPlatformFromUrlOrName(v, "", platformAccounts);
+                    if (detected) {
+                      setSelectedPlatform(detected);
+                      if (isAutoFilled || (!username.trim() && !password)) {
+                        applyPlatformChoice(detected, v);
+                      }
+                    }
+                  }}
+                  placeholder="https://github.com/wailsapp/wails.git 或 git@..."
+                />
+              </div>
             </div>
 
-            {/* 私有仓库账号密码认证（克隆后自动绑定至该仓库 origin 远程源） */}
+            {/* 私有仓库账号密码认证（自动匹配对应平台账号，支持多账号下拉选择与手动输入） */}
             <div
               style={{
                 padding: "10px 12px",
                 borderRadius: 8,
                 background: "var(--bg-elevated)",
-                border: "1px solid var(--border-subtle)",
+                border:
+                  matchedAccounts.length > 1
+                    ? "1px solid rgba(56, 189, 248, 0.45)"
+                    : "1px solid var(--border-subtle)",
                 display: "flex",
                 flexDirection: "column",
                 gap: 8,
@@ -100,29 +218,124 @@ export const CloneModal: React.FC<{
                 style={{
                   display: "flex",
                   alignItems: "center",
+                  justifyContent: "space-between",
                   gap: 6,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: "var(--text-secondary)",
+                  flexWrap: "wrap",
                 }}
               >
-                <KeyRound size={13} color="var(--accent)" />
-                <span>{tr("私有仓库账号与密码 / 访问令牌 (公开仓库可留空)", "Private Repo Username & Password / PAT (optional for public)")}</span>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <KeyRound size={13} color="var(--accent)" />
+                  <span>
+                    {tr(
+                      "私有仓库账号与密码 / 访问令牌 (公开仓库可留空)",
+                      "Private Repo Username & Password / PAT (optional for public)"
+                    )}
+                  </span>
+                </div>
+
+                {onOpenAccountManager && (
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() => onOpenAccountManager(effectivePlatform)}
+                  >
+                    <KeyRound size={11} color="var(--accent)" />
+                    {tr("平台账号管理", "Manage Accounts")}
+                    {platformAccounts.length > 0 ? ` (${platformAccounts.length})` : ""}
+                  </button>
+                )}
               </div>
+
+              {(matchedAccounts.length > 0 ||
+                (!effectivePlatform && platformAccounts.length > 0)) && (
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 11.5, color: "var(--accent)" }}>
+                    {matchedAccounts.length > 1
+                      ? tr(
+                          `${getPlatformDisplayLabel(effectivePlatform, lang)} 已有 ${matchedAccounts.length} 个账号，请下拉选择：`,
+                          `Select ${effectivePlatform} account (${matchedAccounts.length}):`
+                        )
+                      : matchedAccounts.length === 1
+                      ? tr(`已匹配 ${effectivePlatform} 账号：`, `${effectivePlatform} account:`)
+                      : tr("选择已存平台账号：", "Saved accounts:")}
+                  </span>
+                  <select
+                    style={{ flex: 1, minWidth: 180, padding: "4px 8px", fontSize: 12 }}
+                    value={
+                      selectedAccountId ||
+                      (isAutoFilled && matchedAccounts[0]
+                        ? matchedAccounts[0].id
+                        : "__manual__")
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "__manual__") {
+                        setSelectedAccountId("__manual__");
+                        if (isAutoFilled) {
+                          setUsername("");
+                          setPassword("");
+                        }
+                        setIsAutoFilled(false);
+                        return;
+                      }
+                      const picked = platformAccounts.find((a) => a.id === val);
+                      if (picked) {
+                        setSelectedAccountId(picked.id);
+                        setUsername(picked.username);
+                        setPassword(picked.password);
+                        setIsAutoFilled(true);
+                      }
+                    }}
+                  >
+                    {(matchedAccounts.length > 0 ? matchedAccounts : platformAccounts).map(
+                      (acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {formatPlatformAccountOption(
+                            acc,
+                            tr,
+                            matchedAccounts.length === 0
+                          )}
+                        </option>
+                      )
+                    )}
+                    <option value="__manual__">
+                      {tr("✎ 手动输入其他账号...", "✎ Enter manually...")}
+                    </option>
+                  </select>
+                </div>
+              )}
+
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 <input
                   type="text"
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="账号 (用户名 / 邮箱)"
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    setSelectedAccountId("__manual__");
+                    setIsAutoFilled(false);
+                  }}
+                  placeholder={tr("账号 (用户名 / 邮箱)", "Username / Email")}
                 />
                 <div style={{ display: "flex", gap: 4 }}>
                   <input
                     type={showPass ? "text" : "password"}
                     style={{ flex: 1 }}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="密码或个人访问令牌 Token"
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setSelectedAccountId("__manual__");
+                      setIsAutoFilled(false);
+                    }}
+                    placeholder={tr("密码或个人访问令牌 Token", "Password or PAT Token")}
                   />
                   <button
                     type="button"

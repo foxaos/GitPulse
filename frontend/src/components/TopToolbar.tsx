@@ -24,6 +24,7 @@ import {
   Check,
   Languages,
   FolderGit2,
+  KeyRound,
 } from "lucide-react";
 import type { BranchInfo, MainTabKey, RemoteInfo, RepoInfo, RepoStatus } from "../types/git";
 import { useI18n } from "../i18n";
@@ -63,6 +64,8 @@ interface TopToolbarProps {
   onForcePush: () => void;
   onToggleRemoteSyncPush?: (remoteName: string, enabled: boolean) => void;
   onOpenRemoteConfig: () => void;
+  platformAccountsCount?: number;
+  onOpenAccountManager?: () => void;
   onOpenStashModal: () => void;
   autoRefresh?: boolean;
   onToggleAutoRefresh?: () => void;
@@ -106,6 +109,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onForcePush,
   onToggleRemoteSyncPush,
   onOpenRemoteConfig,
+  platformAccountsCount = 0,
+  onOpenAccountManager,
   onOpenStashModal,
   autoRefresh = true,
   onToggleAutoRefresh,
@@ -818,6 +823,23 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               )}
             </button>
           </>
+        )}
+
+        {onOpenAccountManager && (
+          <button
+            className="btn"
+            onClick={onOpenAccountManager}
+            title={tr(
+              "远程平台账号统一管理（添加、修改、删除 GitHub / Gitee / GitLab / 云效等平台账号）",
+              "Unified Platform Account Manager (Add / Edit / Delete GitHub, Gitee, GitLab accounts)"
+            )}
+          >
+            <KeyRound size={13} color="var(--accent)" />
+            <span>{tr("平台账号", "Accounts")}</span>
+            {platformAccountsCount > 0 && (
+              <span className="badge badge-accent">{platformAccountsCount}</span>
+            )}
+          </button>
         )}
       </div>
 

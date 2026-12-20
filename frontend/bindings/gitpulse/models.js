@@ -1778,6 +1778,166 @@ export class MultiPushResult {
 }
 
 /**
+ * PlatformAccount 表示统一管理的远程代码托管平台账号（支持同一平台配置多个账号供下拉选择）
+ */
+export class PlatformAccount {
+    /**
+     * Creates a new PlatformAccount instance.
+     * @param {Partial<PlatformAccount>} [$$source = {}] - The source object to create the PlatformAccount.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("platform" in $$source)) {
+            /**
+             * GitHub | Gitee | GitLab | Gitea | Codeup | GitCode | Bitbucket | Coding | Codeberg | CNB | Custom
+             * @member
+             * @type {string}
+             */
+            this["platform"] = "";
+        }
+        if (!("host" in $$source)) {
+            /**
+             * 可选自定义域名（如 gitlab.company.com）
+             * @member
+             * @type {string}
+             */
+            this["host"] = "";
+        }
+        if (!("label" in $$source)) {
+            /**
+             * 可选账号备注/别名（如“个人主号”、“公司研发”）
+             * @member
+             * @type {string}
+             */
+            this["label"] = "";
+        }
+        if (!("username" in $$source)) {
+            /**
+             * 平台账号（用户名 / 邮箱）
+             * @member
+             * @type {string}
+             */
+            this["username"] = "";
+        }
+        if (!("password" in $$source)) {
+            /**
+             * 密码或个人访问令牌 (PAT Token)
+             * @member
+             * @type {string}
+             */
+            this["password"] = "";
+        }
+        if (!("isDefault" in $$source)) {
+            /**
+             * 是否为该平台默认填充账号
+             * @member
+             * @type {boolean}
+             */
+            this["isDefault"] = false;
+        }
+        if (!("updatedAt" in $$source)) {
+            /**
+             * 最后更新时间
+             * @member
+             * @type {string}
+             */
+            this["updatedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PlatformAccount instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PlatformAccount}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PlatformAccount(/** @type {Partial<PlatformAccount>} */($$parsedSource));
+    }
+}
+
+/**
+ * PlatformAccountInput 表示新增或修改统一平台账号的输入结构
+ */
+export class PlatformAccountInput {
+    /**
+     * Creates a new PlatformAccountInput instance.
+     * @param {Partial<PlatformAccountInput>} [$$source = {}] - The source object to create the PlatformAccountInput.
+     */
+    constructor($$source = {}) {
+        if (!("id" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["id"] = "";
+        }
+        if (!("platform" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["platform"] = "";
+        }
+        if (!("host" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["host"] = "";
+        }
+        if (!("label" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["label"] = "";
+        }
+        if (!("username" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["username"] = "";
+        }
+        if (!("password" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["password"] = "";
+        }
+        if (!("isDefault" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["isDefault"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PlatformAccountInput instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {PlatformAccountInput}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PlatformAccountInput(/** @type {Partial<PlatformAccountInput>} */($$parsedSource));
+    }
+}
+
+/**
  * PullOptions 拉取参数选项
  */
 export class PullOptions {

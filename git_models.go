@@ -254,6 +254,29 @@ type RemoteBindInput struct {
 	SyncPush bool   `json:"syncPush"`
 }
 
+// PlatformAccount 表示统一管理的远程代码托管平台账号（支持同一平台配置多个账号供下拉选择）
+type PlatformAccount struct {
+	ID        string `json:"id"`
+	Platform  string `json:"platform"`  // GitHub | Gitee | GitLab | Gitea | Codeup | GitCode | Bitbucket | Coding | Codeberg | CNB | Custom
+	Host      string `json:"host"`      // 可选自定义域名（如 gitlab.company.com）
+	Label     string `json:"label"`     // 可选账号备注/别名（如“个人主号”、“公司研发”）
+	Username  string `json:"username"`  // 平台账号（用户名 / 邮箱）
+	Password  string `json:"password"`  // 密码或个人访问令牌 (PAT Token)
+	IsDefault bool   `json:"isDefault"` // 是否为该平台默认填充账号
+	UpdatedAt string `json:"updatedAt"` // 最后更新时间
+}
+
+// PlatformAccountInput 表示新增或修改统一平台账号的输入结构
+type PlatformAccountInput struct {
+	ID        string `json:"id"`
+	Platform  string `json:"platform"`
+	Host      string `json:"host"`
+	Label     string `json:"label"`
+	Username  string `json:"username"`
+	Password  string `json:"password"`
+	IsDefault bool   `json:"isDefault"`
+}
+
 // RemotePushDetail 表示多远程源同时推送或连通性检测中单个目标远程源的执行详情
 type RemotePushDetail struct {
 	Remote         string `json:"remote"`

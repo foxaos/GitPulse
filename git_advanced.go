@@ -391,9 +391,16 @@ func (s *GitService) ListRemotes(repoPath string) ([]RemoteInfo, error) {
 		if len(item.PushURLs) == 0 && item.PushURL != "" {
 			item.PushURLs = []string{item.PushURL}
 		}
+		targetURL := item.PushURL
+		if targetURL == "" {
+			targetURL = item.FetchURL
+		}
 		var auth *GitAuth
 		if s.creds != nil {
 			auth = s.creds.GetExact(repoPath, item.Name)
+			if auth == nil && targetURL != "" {
+				auth = s.creds.MatchPlatformAccountForURL(targetURL)
+			}
 		}
 		if auth != nil {
 			item.Username = auth.Username
@@ -404,10 +411,6 @@ func (s *GitService) ListRemotes(repoPath string) ([]RemoteInfo, error) {
 				_, hasPass := parsed.User.Password()
 				item.HasPassword = hasPass
 			}
-		}
-		targetURL := item.PushURL
-		if targetURL == "" {
-			targetURL = item.FetchURL
 		}
 		item.AuthMode = detectRemoteAuthMode(targetURL, auth)
 		item.Platform = detectRemotePlatform(targetURL)
@@ -508,6 +511,11 @@ func (s *GitService) TestRemoteAuth(repoPath string, remoteName string, username
 		auth = &GitAuth{Username: user, Password: pass}
 	} else if s.creds != nil {
 		auth = s.creds.GetExact(repoPath, rName)
+		if auth == nil {
+			if uOut, err := s.runner.RunSilent(repoPath, "remote", "get-url", rName); err == nil {
+				auth = s.creds.MatchPlatformAccountForURL(strings.TrimSpace(uOut))
+			}
+		}
 	}
 
 	target := rName

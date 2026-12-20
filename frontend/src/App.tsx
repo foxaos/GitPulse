@@ -21,6 +21,7 @@ import type {
   FileDiffResult,
   LogQueryOptions,
   MainTabKey,
+  PlatformAccount,
   RemoteInfo,
   RepoInfo,
   RepoStatus,
@@ -60,6 +61,7 @@ import {
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
 import { CommandLogDrawer } from "./components/CommandLogDrawer";
 import { StageCommitModal } from "./components/StageCommitModal";
+import { PlatformAccountModal } from "./components/PlatformAccountModal";
 import {
   PushProgressModal,
   type PushProgressState,
@@ -157,6 +159,15 @@ export const App: React.FC = () => {
   const [showCloneModal, setShowCloneModal] = useState(false);
   const [showInitModal, setShowInitModal] = useState(false);
   const [showRemoteConfigModal, setShowRemoteConfigModal] = useState(false);
+  const [platformAccounts, setPlatformAccounts] = useState<PlatformAccount[]>([]);
+  const [showAccountManagerModal, setShowAccountManagerModal] = useState(false);
+  const [accountManagerInitialPlatform, setAccountManagerInitialPlatform] =
+    useState<string>("");
+
+  const openAccountManager = useCallback((initialPlatform = "") => {
+    setAccountManagerInitialPlatform(initialPlatform || "");
+    setShowAccountManagerModal(true);
+  }, []);
   const [showStageModal, setShowStageModal] = useState(false);
   const [blameTargetFile, setBlameTargetFile] = useState<string | null>(null);
   const [newBranchStart, setNewBranchStart] = useState<string | null>(null);
@@ -372,6 +383,11 @@ export const App: React.FC = () => {
     gitApi
       .getCommandLogs()
       .then((logs) => setCommandLogs(logs || []))
+      .catch(() => {});
+
+    gitApi
+      .listPlatformAccounts()
+      .then((accs) => setPlatformAccounts(accs || []))
       .catch(() => {});
 
     refreshRepoList(true)
@@ -923,6 +939,18 @@ export const App: React.FC = () => {
         },
       },
       {
+        id: "act:platform-accounts",
+        title: tr(
+          "远程源平台账号统一管理 (GitHub / Gitee / GitLab / 云效等)...",
+          "Unified Remote Platform Account Manager..."
+        ),
+        category: tr("远程同步", "Remote"),
+        run: () => {
+          setShowPalette(false);
+          openAccountManager("");
+        },
+      },
+      {
         id: "act:init",
         title: "新建并初始化本地仓库 (git init)...",
         category: "仓库管理",
@@ -1353,6 +1381,8 @@ export const App: React.FC = () => {
               }
             }}
             onOpenRemoteConfig={() => setShowRemoteConfigModal(true)}
+            platformAccountsCount={platformAccounts.length}
+            onOpenAccountManager={() => openAccountManager("")}
             onOpenStashModal={() => {
               setActiveTab("stash-tags");
             }}
@@ -2068,10 +2098,12 @@ export const App: React.FC = () => {
                   repoState={status?.state || "NORMAL"}
                   branches={branches}
                   remotes={remotes}
+                  platformAccounts={platformAccounts}
                   currentBranch={status?.currentBranch || ""}
                   pushTags={pushTags}
                   initialSection={toolboxSection}
                   onOpenRemoteModal={() => setShowRemoteConfigModal(true)}
+                  onOpenAccountManager={openAccountManager}
                   onRefreshAll={refreshActiveRepo}
                   onImportWorktreeAsRepo={async (dirPath) => {
                     try {
@@ -2163,9 +2195,12 @@ export const App: React.FC = () => {
           open={showRemoteConfigModal}
           repoPath={activeRepo.path}
           remotes={remotes}
+          platformAccounts={platformAccounts}
           currentBranch={status?.currentBranch || ""}
           pushTags={pushTags}
           onPushRejected={tryHandlePushRejected}
+          onOpenAccountManager={openAccountManager}
+          onPlatformAccountsChanged={setPlatformAccounts}
           onClose={() => setShowRemoteConfigModal(false)}
           onRefreshAll={refreshActiveRepo}
           onToast={addToast}
@@ -2309,9 +2344,25 @@ export const App: React.FC = () => {
       )}
 
       {/* 各类人性化向导弹窗 */}
+      <PlatformAccountModal
+        open={showAccountManagerModal}
+        accounts={platformAccounts}
+        initialPlatform={accountManagerInitialPlatform}
+        onClose={() => setShowAccountManagerModal(false)}
+        onAccountsChanged={(next) => {
+          setPlatformAccounts(next);
+          if (activeRepo) {
+            void refreshActiveRepo(true);
+          }
+        }}
+        onToast={addToast}
+      />
+
       <CloneModal
         open={showCloneModal}
         busy={busy}
+        platformAccounts={platformAccounts}
+        onOpenAccountManager={openAccountManager}
         onClose={() => setShowCloneModal(false)}
         onSubmit={async (opts) => {
           setBusy(true);

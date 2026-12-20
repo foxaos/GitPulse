@@ -241,6 +241,27 @@ export interface RemoteBindInput {
   syncPush: boolean;
 }
 
+export interface PlatformAccount {
+  id: string;
+  platform: string;
+  host: string;
+  label: string;
+  username: string;
+  password: string;
+  isDefault: boolean;
+  updatedAt: string;
+}
+
+export interface PlatformAccountInput {
+  id?: string;
+  platform: string;
+  host?: string;
+  label?: string;
+  username: string;
+  password: string;
+  isDefault?: boolean;
+}
+
 export interface RemotePushDetail {
   remote: string;
   platform: string;

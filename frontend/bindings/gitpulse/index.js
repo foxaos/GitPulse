@@ -29,6 +29,8 @@ export {
     InitOptions,
     LogQueryOptions,
     MultiPushResult,
+    PlatformAccount,
+    PlatformAccountInput,
     PullOptions,
     PullRequestInfo,
     PushOptions,
